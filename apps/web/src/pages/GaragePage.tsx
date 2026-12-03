@@ -15,6 +15,7 @@ import GiftRecipientFields, { type GiftRecipientData } from "@/components/GiftRe
 import { useToast } from "@/hooks/use-toast";
 import { useVehicles } from "../hooks/useVehicles";
 import { api } from "../lib/api-client";
+import { trackCorporateEnquirySubmitted, trackVehicleAdded } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 
 
@@ -135,6 +136,7 @@ const GaragePage = () => {
           businessPhone: corporateData.businessPhone,
         };
         await api.post("/corporate-fleet", dto);
+        trackCorporateEnquirySubmitted(dto.fleetSize, "garage");
         toast({
           title: "Fleet request submitted",
           description: "Our team will follow up with pricing and invoicing details.",
@@ -147,6 +149,7 @@ const GaragePage = () => {
           vehicleType: selectedCategory as string,
         };
         await api.post("/vehicles", dto);
+        trackVehicleAdded(selectedCategory as string);
         await refetch();
         toast({
           title: "Vehicle added",

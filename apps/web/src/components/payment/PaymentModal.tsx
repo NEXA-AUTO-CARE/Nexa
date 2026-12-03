@@ -9,7 +9,7 @@ const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || 
 
 interface PaymentFormProps {
   clientSecret: string;
-  onSuccess: () => void;
+  onSuccess: (paymentIntentId?: string) => void;
   onCancel: () => void;
   amount: string;
 }
@@ -48,11 +48,11 @@ function CheckoutForm({ onSuccess, onCancel, amount }: Omit<PaymentFormProps, 'c
     } else if (paymentIntent) {
       try {
         await api.get(`/payments/intent/${paymentIntent.id}/status`);
-        onSuccess();
+        onSuccess(paymentIntent.id);
       } catch (err) {
         // Even if sync fails, the payment itself succeeded on Stripe's end.
         // The webhook might still catch it, but we let the user proceed.
-        onSuccess();
+        onSuccess(paymentIntent.id);
       }
     } else {
       onSuccess();

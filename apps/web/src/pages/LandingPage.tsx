@@ -41,6 +41,7 @@ import nexaLogo from "@/assets/nexa-logo.png";
 import ctaAbstract from "@/assets/cta-abstract.jpg";
 import ServiceBreakdownSection from "@/components/ServiceBreakdownSection";
 import FAQSection from "@/components/FAQSection";
+import { trackCtaClick } from "@/lib/analytics";
 
 const steps = [
   { icon: Car, title: "Register Your Car", desc: "Add your vehicle details in seconds." },
@@ -76,10 +77,24 @@ const LandingPage = () => {
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <img src={nexaLogo} alt="NEXA" className="h-6 w-auto" />
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => navigate("/login")}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                trackCtaClick("sign_in", "landing_header");
+                navigate("/login");
+              }}
+            >
               Sign In
             </Button>
-            <Button variant="default" size="sm" onClick={() => navigate("/signup")}>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => {
+                trackCtaClick("sign_up", "landing_header");
+                navigate("/signup");
+              }}
+            >
               Sign Up
             </Button>
           </div>
@@ -106,7 +121,10 @@ const LandingPage = () => {
                 variant="hero"
                 size="lg"
                 className="w-full sm:w-auto h-12 text-base"
-                onClick={() => navigate("/signup")}
+                onClick={() => {
+                  trackCtaClick("book_a_wash", "landing_hero");
+                  navigate("/signup");
+                }}
               >
                 Book a Wash <ArrowRight className="h-4 w-4" />
               </Button>
@@ -114,7 +132,10 @@ const LandingPage = () => {
                 variant="secondary"
                 size="lg"
                 className="w-full sm:w-auto h-12"
-                onClick={() => navigate("/login")}
+                onClick={() => {
+                  trackCtaClick("sign_in", "landing_hero");
+                  navigate("/login");
+                }}
               >
                 Sign In
               </Button>
@@ -216,10 +237,26 @@ const LandingPage = () => {
             Join NEXA today and experience premium car care.
           </p>
           <div className="flex flex-col sm:flex-row items-center gap-3 justify-center pt-2">
-            <Button variant="hero" size="lg" className="w-full sm:w-auto h-12" onClick={() => navigate("/signup")}>
+            <Button
+              variant="hero"
+              size="lg"
+              className="w-full sm:w-auto h-12"
+              onClick={() => {
+                trackCtaClick("create_account", "landing_bottom_cta");
+                navigate("/signup");
+              }}
+            >
               Create an Account <ArrowRight className="h-4 w-4" />
             </Button>
-            <Button variant="secondary" size="lg" className="w-full sm:w-auto h-12" onClick={() => navigate("/login")}>
+            <Button
+              variant="secondary"
+              size="lg"
+              className="w-full sm:w-auto h-12"
+              onClick={() => {
+                trackCtaClick("sign_in", "landing_bottom_cta");
+                navigate("/login");
+              }}
+            >
               Sign In
             </Button>
           </div>

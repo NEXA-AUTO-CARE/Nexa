@@ -1,8 +1,10 @@
 import { BookingStatus, type BookingResponse } from "@nexa/shared";
-import { useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Car, ChevronRight, Gift } from "lucide-react";
 import { useBookings } from "../hooks/useBookings";
+import { trackPurchaseCompleted } from "../lib/analytics";
 const statusMeta: Record<BookingStatus, { label: string; color: string }> = {
   [BookingStatus.BOOKED]: { label: "Booked", color: "text-warning" },
   [BookingStatus.ASSIGNED]: { label: "Assigned", color: "text-info" },
@@ -20,7 +22,23 @@ function formatDate(iso: string) {
 
 const BookingsPage = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { bookings, isLoading } = useBookings();
+
+  useEffect(() => {
+    const paymentIntentId = searchParams.get("payment_intent");
+    const redirectStatus = searchParams.get("redirect_status");
+    if (!paymentIntentId || redirectStatus !== "succeeded" || isLoading) return;
+
+    const matched = bookings.filter((b) => b.stripePaymentIntentId === paymentIntentId);
+    const total = matched.reduce((sum, b) => sum + (parseFloat(b.price || "0") || 0), 0);
+    trackPurchaseCompleted({
+      transactionId: paymentIntentId,
+      value: total,
+      bookingIds: matched.map((b) => b.bookingId),
+      bookings: matched,
+    });
+  }, [searchParams, bookings, isLoading]);
 
   return (
     <div className="px-4 pt-12 pb-6 space-y-6">

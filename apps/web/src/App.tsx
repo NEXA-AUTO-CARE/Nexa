@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { AnalyticsTracker } from './components/AnalyticsTracker'
 import AppLayout from './components/AppLayout'
 import { useAuth } from './contexts/AuthContext'
 import BookingPage from './pages/BookingPage'
@@ -41,7 +42,9 @@ function RootRedirect() {
 
 function App() {
   return (
-    <Routes>
+    <>
+      <AnalyticsTracker />
+      <Routes>
       <Route path="/" element={<RootRedirect />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/signup" element={<SignupPage />} />
@@ -94,6 +97,7 @@ function App() {
 
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </>
   )
 }
 

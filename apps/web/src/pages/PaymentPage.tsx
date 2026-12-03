@@ -7,6 +7,7 @@ import { motion } from "framer-motion";
 import { CreditCard, Shield, Check, FileText, AlertTriangle } from "lucide-react";
 import { PaymentModal } from "../components/payment/PaymentModal";
 import { api } from "../lib/api-client";
+import { trackPaymentInitiated, trackPurchaseCompleted } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
 
@@ -141,6 +142,11 @@ const PaymentPage = () => {
       });
       setClientSecret(data.clientSecret);
       setAmount(data.amount);
+      trackPaymentInitiated({
+        bookingIds,
+        value: parseFloat(data.amount) || totalVal,
+        bookings,
+      });
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -371,7 +377,13 @@ const PaymentPage = () => {
         <PaymentModal
           clientSecret={clientSecret}
           amount={amount}
-          onSuccess={() => {
+          onSuccess={(paymentIntentId) => {
+            trackPurchaseCompleted({
+              transactionId: paymentIntentId || bookingIds.join(","),
+              value: parseFloat(amount) || totalVal,
+              bookingIds,
+              bookings,
+            });
             setClientSecret(null);
             navigate("/bookings");
           }}

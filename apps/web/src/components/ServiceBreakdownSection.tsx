@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "../contexts/SettingsContext";
+import { trackCtaClick } from "@/lib/analytics";
 
 import {
   ArrowRight,
@@ -184,7 +185,10 @@ const ServiceBreakdownSection = () => {
             variant="hero"
             size="lg"
             className="h-12 text-base"
-            onClick={() => navigate("/signup")}
+            onClick={() => {
+              trackCtaClick("book_your_wash", "landing_service_breakdown");
+              navigate("/signup");
+            }}
           >
             Book Your Wash <ArrowRight className="h-4 w-4" />
           </Button>

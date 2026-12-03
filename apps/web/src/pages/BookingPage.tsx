@@ -20,6 +20,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useAddons } from "../hooks/useAddons";
 import { useVehicles } from "../hooks/useVehicles";
 import { api } from "../lib/api-client";
+import { trackBookingCreated, trackCorporateEnquirySubmitted } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useToast } from "@/hooks/use-toast";
 import CorporateFleetFields, { type CorporateFleetData } from "@/components/CorporateFleetFields";
@@ -229,6 +230,7 @@ const BookingPage = () => {
           businessPhone: corporateData.businessPhone.trim(),
         };
         await api.post("/corporate-fleet", dto);
+        trackCorporateEnquirySubmitted(dto.fleetSize, "booking");
         toast({
           title: "Corporate Fleet Request Submitted! 🏢",
           description: "Our admin team will raise a custom invoice and get in touch with you shortly.",
@@ -254,6 +256,7 @@ const BookingPage = () => {
           longitude: lonVal,
         };
         const { data } = await api.post<BookingResponse>("/bookings", dto);
+        trackBookingCreated([data]);
         navigate("/payment", { state: { bookingId: data.bookingId, bookingIds: [data.bookingId] } });
       } else {
         const batchDto: CreateBatchBookingDto = {
@@ -276,6 +279,7 @@ const BookingPage = () => {
           longitude: lonVal,
         };
         const { data } = await api.post<BookingResponse[]>("/bookings/batch", batchDto);
+        trackBookingCreated(data);
         const createdIds = data.map((b) => b.bookingId);
         navigate("/payment", {
           state: { bookingId: createdIds[0], bookingIds: createdIds },

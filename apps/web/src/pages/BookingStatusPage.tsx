@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { Check, Clock, User, MapPin, Camera, Star, XCircle, Edit, X } from "lucide-react";
 import { api } from "../lib/api-client";
+import { trackBookingCancelled } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
 const STEP_ORDER: BookingStatus[] = [
@@ -109,6 +110,7 @@ const BookingStatusPage = () => {
     setCancelError(null);
     try {
       await api.delete(`/bookings/${booking.bookingId}`);
+      trackBookingCancelled(booking.bookingId, parseFloat(booking.price || "0") || 0);
       setShowCancelConfirm(false);
       queryClient.invalidateQueries({ queryKey: ["booking", id] });
     } catch (err) {
