@@ -25,6 +25,7 @@ describe('PaymentsService', () => {
       findById: jest.fn(),
       updatePaymentStatus: jest.fn(),
       adminUpdateStatus: jest.fn(),
+      finalizeSplitCreditReservation: jest.fn(),
     };
     configService = {
       get: jest.fn().mockImplementation((key: string) => {
@@ -387,6 +388,42 @@ describe('PaymentsService', () => {
         'b1',
         PaymentStatus.REFUNDED,
       );
+    });
+
+    it('does not reserve credit if split card payment fails, and reserves on success', async () => {
+      configService.get.mockImplementation((key: string) => {
+        if (key === 'app.stripe.webhookSecret') return 'whsec_test';
+        return null;
+      });
+      const payment = {
+        paymentId: 'p-split',
+        bookingId: 'b-split',
+        stripePaymentIntentId: 'pi_split',
+        status: PaymentStatus.PENDING,
+      };
+      paymentRepo.find.mockResolvedValue([payment]);
+
+      (service as any).stripe.webhooks.constructEvent = jest
+        .fn()
+        .mockReturnValue({
+          type: 'payment_intent.payment_failed',
+          data: { object: { id: 'pi_split' } },
+        });
+
+      await service.handleStripeWebhook('sig_test', Buffer.from('{}'));
+      expect(payment.status).toBe(PaymentStatus.FAILED);
+      expect(bookingsService.finalizeSplitCreditReservation).not.toHaveBeenCalled();
+
+      (service as any).stripe.webhooks.constructEvent = jest
+        .fn()
+        .mockReturnValue({
+          type: 'payment_intent.succeeded',
+          data: { object: { id: 'pi_split' } },
+        });
+
+      await service.handleStripeWebhook('sig_test', Buffer.from('{}'));
+      expect(payment.status).toBe(PaymentStatus.CAPTURED);
+      expect(bookingsService.finalizeSplitCreditReservation).toHaveBeenCalledWith('b-split');
     });
   });
 });

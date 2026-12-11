@@ -1,10 +1,11 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
-import { User, Mail, Phone, Car, CalendarDays, CreditCard, LogOut, ChevronRight } from "lucide-react";
+import { User, Mail, Phone, Car, CalendarDays, CreditCard, LogOut, ChevronRight, Ticket } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 
 const menuItems = [
+  { icon: Ticket, label: "Redeem NEXA Care Voucher", path: "/redeem" },
   { icon: Car, label: "My Vehicles", path: "/garage" },
   { icon: CalendarDays, label: "Booking History", path: "/bookings" },
   { icon: CreditCard, label: "Manage Payments", path: "/payments" },

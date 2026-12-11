@@ -945,6 +945,27 @@ export default function AdminReportingPage() {
               </div>
             </div>
 
+            {/* NEXA CARE VOUCHER VS CARD BREAKDOWN */}
+            <div className="glass-card p-4 border border-nexa-mint/20 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="font-semibold text-nexa-mint uppercase tracking-wider">
+                Finance Split: Card vs. NEXA Care Vouchers
+              </div>
+              <div className="flex flex-wrap gap-6 text-nexa-text-secondary">
+                <span>
+                  Card Washes: <strong className="text-nexa-text">{kpis.cardWashesCount ?? 0}</strong>
+                </span>
+                <span>
+                  Voucher Washes: <strong className="text-nexa-mint">{kpis.voucherWashesCount ?? 0}</strong>
+                </span>
+                <span>
+                  Voucher Wash Value: <strong className="text-nexa-text">{formatGbp(kpis.voucherWashValueTotal ?? 0)}</strong>
+                </span>
+                <span>
+                  Voucher Detailer Payouts: <strong className="text-nexa-text">{formatGbp(kpis.voucherVendorPayouts ?? 0)}</strong>
+                </span>
+              </div>
+            </div>
+
             {/* CHARTS ROW */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* REVENUE & BOOKING TREND */}

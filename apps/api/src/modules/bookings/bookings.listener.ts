@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
+import { BookingPaymentMethod } from '@nexa/shared';
 import { MessageTemplateService } from '../notifications/message-template.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TEMPLATES_KEY } from '../notifications/templates/booking.templates';
@@ -33,12 +34,22 @@ export class BookingsListener {
       return;
     }
 
+    const bookingRef =
+      booking.bookingReference ?? booking.bookingId.split('-')[0].toUpperCase();
+    const paymentSummary =
+      booking.paymentMethod === BookingPaymentMethod.CREDIT
+        ? '1 NEXA Care Credit'
+        : booking.paymentMethod === BookingPaymentMethod.SPLIT
+          ? `1 NEXA Care Credit + £${parseFloat(booking.cardAmount || booking.price || '0').toFixed(2)} Card`
+          : `Card (£${parseFloat(booking.price || '0').toFixed(2)})`;
+
     const content = await this.processBookingTemplate(
       this.buildContext(booking),
+      paymentSummary,
     );
 
     this.logger.log(
-      `[EVENT] booking.created → notifying ${customer.displayName}`,
+      `[EVENT] booking.created → notifying ${customer.displayName} (${bookingRef}, ${paymentSummary})`,
     );
     await this.notifications.notify(customer, content);
   }
@@ -69,6 +80,7 @@ export class BookingsListener {
    */
   private async processBookingTemplate(
     ctx: BookingNotificationContext,
+    paymentSummary?: string,
   ): Promise<{ subject: string; html: string; smsText: string }> {
     const dbTemplates = await this.templateService.loadOverrides(
       NOTIFICATION_TEMPLATES_KEY,
@@ -92,6 +104,7 @@ export class BookingsListener {
       bookingTime: ctx.bookingTime,
       status: ctx.status,
       transactionRef: ctx.transactionRef,
+      paymentSummary: paymentSummary ?? 'Card',
     };
 
     const detailCard = `
@@ -101,7 +114,8 @@ export class BookingsListener {
             <strong style="color: #ffffff;">Booking Ref:</strong> ${ctx.bookingRef}<br/>
             <strong style="color: #ffffff;">Vehicle:</strong> ${ctx.vehicleSummary}<br/>
             <strong style="color: #ffffff;">Service:</strong> ${ctx.serviceType}<br/>
-            <strong style="color: #ffffff;">Date:</strong> ${ctx.bookingTime}
+            <strong style="color: #ffffff;">Date:</strong> ${ctx.bookingTime}<br/>
+            <strong style="color: #ffffff;">Payment:</strong> ${flatCtx.paymentSummary}
           </td>
         </tr>
       </table>

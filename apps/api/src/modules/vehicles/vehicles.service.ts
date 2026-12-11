@@ -1,13 +1,21 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { VehicleResponse } from '@nexa/shared';
+import {
+  VOUCHER_MAX_VEHICLES_PER_ACCOUNT,
+  VOUCHER_SETTINGS_KEY,
+  type VehicleResponse,
+  type VoucherSettingsConfig,
+} from '@nexa/shared';
 import { Repository } from 'typeorm';
 import { Vehicle } from '../../database/entities';
+import { SettingsService } from '../settings/settings.service';
 import { CreateVehicleDto } from './dto/create-vehicle.dto';
 import { UpdateVehicleDto } from './dto/update-vehicle.dto';
 
@@ -16,9 +24,36 @@ export class VehiclesService {
   constructor(
     @InjectRepository(Vehicle)
     private readonly vehicleRepo: Repository<Vehicle>,
+    @Optional()
+    private readonly settingsService?: SettingsService,
   ) {}
 
+  private async getMaxVehiclesPerAccount(): Promise<number> {
+    try {
+      const s = await this.settingsService?.findOne(VOUCHER_SETTINGS_KEY);
+      if (s?.value) {
+        const parsed = JSON.parse(s.value) as Partial<VoucherSettingsConfig>;
+        if (
+          typeof parsed.maxVehiclesPerAccount === 'number' &&
+          parsed.maxVehiclesPerAccount > 0
+        ) {
+          return parsed.maxVehiclesPerAccount;
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return VOUCHER_MAX_VEHICLES_PER_ACCOUNT;
+  }
+
   async create(ownerId: string, dto: CreateVehicleDto): Promise<Vehicle> {
+    const maxVehicles = await this.getMaxVehiclesPerAccount();
+    const currentCount = await this.vehicleRepo.count({ where: { ownerId } });
+    if (currentCount >= maxVehicles) {
+      throw new BadRequestException(
+        `You can register up to ${maxVehicles} vehicles on one account. For more vehicles, please submit a fleet enquiry for a standard-rate care plan.`,
+      );
+    }
     const normalizedReg = dto.registrationNumber
       .toUpperCase()
       .replace(/\s/g, '');
@@ -115,6 +150,7 @@ export class VehiclesService {
       model: vehicle.model,
       vehicleType: vehicle.vehicleType,
       colour: vehicle.colour,
+      lastCreditWashAt: vehicle.lastCreditWashAt?.toISOString() ?? null,
       createdAt: vehicle.createdOn.toISOString(),
     };
   }

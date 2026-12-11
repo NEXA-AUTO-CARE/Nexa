@@ -2,15 +2,17 @@ import { useNavigate } from "react-router-dom";
 import { useSettings } from "../contexts/SettingsContext";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
-import { Sparkles, Car, MapPin, Gift } from "lucide-react";
+import { Sparkles, Car, MapPin, Gift, Ticket } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { useVehicles } from "../hooks/useVehicles";
+import { useMyCredits } from "../hooks/useVouchers";
 
 const HomePage = () => {
   const navigate = useNavigate();
   const { labelFor } = useSettings();
   const { user } = useAuth();
   const { vehicles, isLoading } = useVehicles();
+  const { totalAvailableCredits, earliestExpiry } = useMyCredits();
 
   const firstName = user?.firstName ?? user?.displayName ?? "there";
 
@@ -46,6 +48,35 @@ const HomePage = () => {
             Gift a Wash
           </Button>
         </div>
+      </motion.div>
+
+      {/* NEXA Care Voucher Credits */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.15 }}
+        className="glass-card p-4 border border-primary/20 flex items-center justify-between gap-3"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10">
+            <Ticket className="h-5 w-5 text-primary" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-heading font-semibold text-sm">
+              {totalAvailableCredits > 0
+                ? `${totalAvailableCredits} NEXA Care Credit${totalAvailableCredits === 1 ? "" : "s"}`
+                : "Have a NEXA Care Voucher?"}
+            </p>
+            <p className="text-xs text-muted-foreground truncate">
+              {totalAvailableCredits > 0 && earliestExpiry
+                ? `Valid until ${new Date(earliestExpiry).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
+                : "Activate your partner code for 6 washes"}
+            </p>
+          </div>
+        </div>
+        <Button size="sm" variant="outline" onClick={() => navigate("/redeem")}>
+          {totalAvailableCredits > 0 ? "Add Code" : "Redeem"}
+        </Button>
       </motion.div>
 
       {/* Vehicles */}
