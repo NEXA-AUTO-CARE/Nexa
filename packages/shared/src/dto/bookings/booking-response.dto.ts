@@ -1,5 +1,6 @@
 import type { BookingStatus } from '../../enums/booking-status.enum.js';
 import type { ServiceType } from '../../enums/service-type.enum.js';
+import type { BookingPaymentMethod } from '../../enums/voucher.enum.js';
 
 export interface BookingResponse {
   bookingId: string;
@@ -34,4 +35,12 @@ export interface BookingResponse {
   customerEmail?: string;
   customerPhone?: string;
   stripePaymentIntentId?: string;
+  visitId?: string | null;
+  visitSlotMinutes?: number | null;
+  paymentMethod?: BookingPaymentMethod;
+  creditsUsed?: number;
+  cardAmount?: string;
+  voucherCreditValue?: string;
+  sizeTierDifferenceAmount?: string;
+  voucherId?: string | null;
 }

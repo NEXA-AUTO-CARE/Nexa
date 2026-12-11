@@ -5,10 +5,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
+  BookingPaymentMethod,
   BookingStatus,
   ServiceType,
   BOOKING_FEE,
@@ -19,9 +21,10 @@ import {
   toBusinessDateKey,
 } from '@nexa/shared';
 import type { BookingResponse } from '@nexa/shared';
-import { In, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import {
   Booking,
+  Payment,
   Vehicle,
   ServiceAddon,
   Review,
@@ -42,6 +45,21 @@ import {
 } from './events/booking.events';
 import { SettingsService } from '../settings/settings.service';
 import { PromotionsService } from '../promotions/promotions.service';
+import { VouchersService } from '../vouchers/vouchers.service';
+
+const PLATFORM_FEE_RATE = 0.15;
+
+function computeBookingPayout(grossAmount: number): {
+  platformFee: string;
+  vendorPayout: string;
+} {
+  const platformFee = Math.round(grossAmount * PLATFORM_FEE_RATE * 100) / 100;
+  const vendorPayout = Math.round((grossAmount - platformFee) * 100) / 100;
+  return {
+    platformFee: platformFee.toFixed(2),
+    vendorPayout: vendorPayout.toFixed(2),
+  };
+}
 
 /** Valid status transitions */
 const TRANSITIONS: Record<string, string[]> = {
@@ -83,6 +101,13 @@ export class BookingsService {
     private readonly events: EventEmitter2,
     private readonly settingsService: SettingsService,
     private readonly promotionsService: PromotionsService,
+    @Optional()
+    @InjectRepository(Payment)
+    private readonly paymentRepo?: Repository<Payment>,
+    @Optional()
+    private readonly dataSource?: DataSource,
+    @Optional()
+    private readonly vouchersService?: VouchersService,
   ) {}
 
   // resolve price based on vehicle category with fallback defaults
@@ -246,7 +271,7 @@ export class BookingsService {
     const saved = await this.bookingRepo.save(booking);
 
     // Record promotion redemption (for bonanza counting and audit)
-    if (promo) {
+    if (promo && !dto.useCredits) {
       await this.promotionsService.recordRedemption(
         promo.promotionId,
         userId,
@@ -256,11 +281,37 @@ export class BookingsService {
       );
     }
 
+    if (dto.useCredits && this.vouchersService) {
+      const preview = await this.vouchersService.previewCheckout(userId, {
+        vehicleIds: [dto.vehicleId],
+        addonIdsByVehicle: { [dto.vehicleId]: dto.addonIds ?? [] },
+        bookingTime: bookingTime.toISOString(),
+      });
+      if (!preview.hasValidCredits || !preview.vehicles[0]?.creditApplicable) {
+        await this.bookingRepo.delete({ bookingId: saved.bookingId });
+        throw new BadRequestException(
+          preview.vehicles[0]?.creditReasonBlocked ??
+            'No eligible voucher credits available',
+        );
+      }
+      if (preview.totalCardIfCredit === 0) {
+        const [confirmed] = await this.confirmBookingsWithCredits(userId, [
+          saved.bookingId,
+        ]);
+        return confirmed;
+      }
+      await this.prepareBookingsForCheckoutMode(
+        userId,
+        [saved.bookingId],
+        true,
+      );
+    }
+
     // Load relations for the event
     const full = await this.findByIdWithRelations(saved.bookingId);
 
     this.logger.log(
-      `Booking created: ${saved.bookingId} for user ${userId} with price ${finalPrice}`,
+      `Booking created: ${saved.bookingId} for user ${userId} with price ${full.price}`,
     );
 
     return full;
@@ -307,8 +358,24 @@ export class BookingsService {
     const vehicleById = new Map(vehicles.map((v) => [v.vehicleId, v]));
 
     const dynamicFee = await this.getBookingFee();
-    const promo = await this.promotionsService.findBestActivePromotion(userId);
+    const promo = dto.useCredits
+      ? null
+      : await this.promotionsService.findBestActivePromotion(userId);
     const createdBookings: Booking[] = [];
+    const visitId = dto.vehicles.length > 1 ? crypto.randomUUID() : null;
+    const voucherSettings = this.vouchersService
+      ? await this.vouchersService.getVoucherSettings()
+      : null;
+
+    if (dto.useCredits && voucherSettings) {
+      if (dto.vehicles.length > voucherSettings.maxVehiclesPerVisit) {
+        throw new BadRequestException(
+          `Maximum ${voucherSettings.maxVehiclesPerVisit} vehicles can be booked per credit visit`,
+        );
+      }
+    }
+    const visitSlotMinutes =
+      (voucherSettings?.slotMinutesPerVehicle ?? 60) * dto.vehicles.length;
 
     for (let i = 0; i < dto.vehicles.length; i++) {
       const item = dto.vehicles[i];
@@ -382,6 +449,8 @@ export class BookingsService {
         agreedSafeSpace: dto.agreedSafeSpace,
         agreedDetailsCorrect: dto.agreedDetailsCorrect,
         status: BookingStatus.BOOKED,
+        visitId,
+        visitSlotMinutes,
         promotionId: i === 0 && promo ? promo.promotionId : null,
         originalPrice: i === 0 && promo ? originalPrice.toFixed(2) : null,
         discountAmount: i === 0 && promo ? discountAmount.toFixed(2) : null,
@@ -408,6 +477,34 @@ export class BookingsService {
 
       const full = await this.findByIdWithRelations(saved.bookingId);
       createdBookings.push(full);
+    }
+
+    if (dto.useCredits && this.vouchersService) {
+      const addonMap: Record<string, string[]> = {};
+      for (const item of dto.vehicles) {
+        addonMap[item.vehicleId] = item.addonIds ?? [];
+      }
+      const createdIds = createdBookings.map((b) => b.bookingId);
+      const preview = await this.vouchersService.previewCheckout(userId, {
+        vehicleIds: dto.vehicles.map((v) => v.vehicleId),
+        addonIdsByVehicle: addonMap,
+        bookingTime: bookingTime.toISOString(),
+      });
+      if (!preview.hasValidCredits) {
+        await this.bookingRepo.delete({ bookingId: In(createdIds) });
+        const blocked = preview.vehicles.find((v) => v.creditReasonBlocked);
+        throw new BadRequestException(
+          blocked?.creditReasonBlocked ??
+            'No eligible voucher credits available for this batch booking',
+        );
+      }
+      if (preview.totalCardIfCredit === 0) {
+        return this.confirmBookingsWithCredits(userId, createdIds);
+      }
+      await this.prepareBookingsForCheckoutMode(userId, createdIds, true);
+      return Promise.all(
+        createdIds.map((id) => this.findByIdWithRelations(id)),
+      );
     }
 
     return createdBookings;
@@ -443,6 +540,7 @@ export class BookingsService {
     bookingId: string,
     userId: string,
     newStatus: BookingStatus,
+    skipVoucherSettlement = false,
   ): Promise<Booking> {
     const booking = await this.verifyMyBooking(bookingId, userId);
     const allowed = TRANSITIONS[booking.status] ?? [];
@@ -456,6 +554,28 @@ export class BookingsService {
     const previousStatus = booking.status;
     booking.status = newStatus;
     await this.bookingRepo.save(booking);
+
+    if (
+      !skipVoucherSettlement &&
+      this.vouchersService &&
+      this.dataSource &&
+      booking.creditsUsed > 0 &&
+      (newStatus === BookingStatus.COMPLETED ||
+        newStatus === BookingStatus.CANCELLED)
+    ) {
+      await this.dataSource.transaction(async (manager) => {
+        if (newStatus === BookingStatus.COMPLETED) {
+          await this.vouchersService!.markCreditUsed(manager, booking);
+        } else if (newStatus === BookingStatus.CANCELLED) {
+          await this.vouchersService!.releaseReservedCredit(
+            manager,
+            booking,
+            'Booking cancelled',
+            userId,
+          );
+        }
+      });
+    }
 
     this.logger.log(
       `Booking ${bookingId} status changed from ${previousStatus} to ${newStatus} by user ${userId}`,
@@ -510,16 +630,304 @@ export class BookingsService {
       );
     }
 
-    // TODO: Implement cancellation logic - potentially with a refund system if the booking was paid for
-    await this.updateStatus(bookingId, userId, BookingStatus.CANCELLED);
+    if (this.vouchersService && this.dataSource && booking.creditsUsed > 0) {
+      const settings = await this.vouchersService.getVoucherSettings();
+      const cutoffMs = settings.cancelCutoffHours * 3600_000;
+      const beforeCutoff =
+        booking.bookingTime.getTime() - Date.now() >= cutoffMs;
+
+      await this.dataSource.transaction(async (manager) => {
+        if (beforeCutoff) {
+          await this.vouchersService!.releaseReservedCredit(
+            manager,
+            booking,
+            'Customer cancelled before cut-off',
+            userId,
+          );
+        } else {
+          await this.vouchersService!.forfeitReservedCredit(
+            manager,
+            booking,
+            'Late customer cancellation (after cut-off)',
+            userId,
+          );
+        }
+      });
+    }
+
+    await this.updateStatus(bookingId, userId, BookingStatus.CANCELLED, true);
 
     this.logger.log(`Booking ${bookingId} cancelled by user ${userId}`);
 
-    // TODO: Emit event for cancellation - potentially with a refund (Admin approval needed) system if the booking was paid for.
     this.events.emit(
       BookingCancelledEvent.EVENT_NAME,
       new BookingCancelledEvent(booking),
     );
+  }
+
+  /**
+   * Confirm 1 or more PENDING bookings purely with NEXA Care credits (£0 card).
+   */
+  async confirmBookingsWithCredits(
+    userId: string,
+    bookingIds: string[],
+  ): Promise<Booking[]> {
+    if (!this.vouchersService || !this.dataSource) {
+      throw new BadRequestException('Voucher service is not available');
+    }
+    const uniqueIds = Array.from(new Set(bookingIds));
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException('At least one bookingId is required');
+    }
+
+    const bookings = await Promise.all(
+      uniqueIds.map((id) => this.verifyMyBooking(id, userId)),
+    );
+
+    const settings = await this.vouchersService.getVoucherSettings();
+    if (bookings.length > settings.maxVehiclesPerVisit) {
+      throw new BadRequestException(
+        `Maximum ${settings.maxVehiclesPerVisit} vehicles allowed per credit visit`,
+      );
+    }
+
+    const preview = await this.vouchersService.previewCheckout(userId, {
+      vehicleIds: bookings.map((b) => b.vehicleId),
+      addonIdsByVehicle: Object.fromEntries(
+        bookings.map((b) => [
+          b.vehicleId,
+          (b.addons ?? []).map((a) => a.addonId),
+        ]),
+      ),
+      bookingTime: bookings[0].bookingTime.toISOString(),
+    });
+
+    if (!preview.hasValidCredits) {
+      const blocked = preview.vehicles.find((v) => v.creditReasonBlocked);
+      throw new BadRequestException(
+        blocked?.creditReasonBlocked ?? 'No eligible voucher credits available',
+      );
+    }
+    if (preview.totalCardIfCredit > 0) {
+      throw new BadRequestException(
+        `Card payment of £${preview.totalCardIfCredit.toFixed(2)} is required for add-ons or tier upgrade`,
+      );
+    }
+
+    const visitId =
+      bookings.length > 1
+        ? (bookings[0].visitId ?? crypto.randomUUID())
+        : bookings[0].visitId;
+    const visitSlotMinutes = settings.slotMinutesPerVehicle * bookings.length;
+
+    await this.dataSource.transaction(async (manager) => {
+      for (const b of bookings) {
+        if (b.paymentStatus === PaymentStatus.CAPTURED) {
+          throw new BadRequestException('Booking is already paid');
+        }
+        const vehicle = await manager.findOne(Vehicle, {
+          where: { vehicleId: b.vehicleId },
+        });
+        if (!vehicle) throw new NotFoundException('Vehicle not found');
+
+        const alloc = await this.vouchersService!.allocateAndReserveCredit(
+          manager,
+          {
+            userId,
+            vehicle,
+            bookingId: b.bookingId,
+            bookingTime: b.bookingTime,
+          },
+        );
+
+        const grossWashValue = alloc.vehicleTierPrice;
+        const payout = computeBookingPayout(grossWashValue);
+
+        b.visitId = visitId ?? null;
+        b.visitSlotMinutes = visitSlotMinutes;
+        b.paymentMethod = BookingPaymentMethod.CREDIT;
+        b.creditsUsed = 1;
+        b.voucherId = alloc.voucher.voucherId;
+        b.cardAmount = '0.00';
+        b.voucherCreditValue = grossWashValue.toFixed(2);
+        b.sizeTierDifferenceAmount = '0.00';
+        b.price = '0.00';
+        b.paymentStatus = PaymentStatus.CAPTURED;
+        await manager.save(Booking, b);
+
+        const existingPayment = await manager.findOne(Payment, {
+          where: { bookingId: b.bookingId },
+        });
+        const payment =
+          existingPayment ??
+          manager.create(Payment, {
+            bookingId: b.bookingId,
+            stripePaymentIntentId: `voucher_credit_${b.bookingId}`,
+            transactionReference:
+              'TXN-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+          });
+        payment.amount = '0.00';
+        payment.cardAmount = '0.00';
+        payment.grossWashValue = grossWashValue.toFixed(2);
+        payment.platformFee = payout.platformFee;
+        payment.vendorPayout = payout.vendorPayout;
+        payment.paymentMethod = BookingPaymentMethod.CREDIT;
+        payment.status = PaymentStatus.CAPTURED;
+        await manager.save(Payment, payment);
+      }
+    });
+
+    const fullBookings = await Promise.all(
+      uniqueIds.map((id) => this.findByIdWithRelations(id)),
+    );
+    for (const full of fullBookings) {
+      this.events.emit(
+        BookingCreatedEvent.EVENT_NAME,
+        new BookingCreatedEvent(full),
+      );
+    }
+    return fullBookings;
+  }
+
+  /**
+   * Prepare PENDING bookings for either split (credit + card) or full card checkout
+   * before creating a Stripe PaymentIntent.
+   */
+  async prepareBookingsForCheckoutMode(
+    userId: string,
+    bookingIds: string[],
+    useCredits: boolean,
+  ): Promise<Booking[]> {
+    const uniqueIds = Array.from(new Set(bookingIds));
+    const bookings = await Promise.all(
+      uniqueIds.map((id) => this.verifyMyBooking(id, userId)),
+    );
+
+    if (!useCredits || !this.vouchersService) {
+      const bookingFee = await this.getBookingFee();
+      for (let i = 0; i < bookings.length; i++) {
+        const b = bookings[i];
+        const vehicle =
+          b.vehicle ||
+          (await this.vehicleRepo.findOne({
+            where: { vehicleId: b.vehicleId },
+          }));
+        const baseServicePrice = await this.getBasePriceForCategory(
+          vehicle?.vehicleType ?? 'small_car',
+        );
+        const addonsTotal = (b.addons ?? []).reduce(
+          (sum, a) => sum + parseFloat(a.price),
+          0,
+        );
+        const discount = b.discountAmount ? parseFloat(b.discountAmount) : 0;
+        const fullPrice = Math.max(
+          0,
+          baseServicePrice +
+            addonsTotal +
+            (i === 0 ? bookingFee : 0) -
+            discount,
+        );
+        b.paymentMethod = BookingPaymentMethod.CARD;
+        b.creditsUsed = 0;
+        b.voucherId = null;
+        b.voucherCreditValue = '0.00';
+        b.sizeTierDifferenceAmount = '0.00';
+        b.cardAmount = fullPrice.toFixed(2);
+        b.price = fullPrice.toFixed(2);
+        await this.bookingRepo.save(b);
+      }
+      return bookings;
+    }
+
+    const preview = await this.vouchersService.previewCheckout(userId, {
+      vehicleIds: bookings.map((b) => b.vehicleId),
+      addonIdsByVehicle: Object.fromEntries(
+        bookings.map((b) => [
+          b.vehicleId,
+          (b.addons ?? []).map((a) => a.addonId),
+        ]),
+      ),
+      bookingTime: bookings[0].bookingTime.toISOString(),
+    });
+
+    if (!preview.hasValidCredits) {
+      const blocked = preview.vehicles.find((v) => v.creditReasonBlocked);
+      throw new BadRequestException(
+        blocked?.creditReasonBlocked ?? 'No eligible voucher credits available',
+      );
+    }
+
+    const settings = await this.vouchersService.getVoucherSettings();
+    const visitId =
+      bookings.length > 1
+        ? (bookings[0].visitId ?? crypto.randomUUID())
+        : bookings[0].visitId;
+    const visitSlotMinutes = settings.slotMinutesPerVehicle * bookings.length;
+
+    for (let i = 0; i < bookings.length; i++) {
+      const b = bookings[i];
+      const item = preview.vehicles[i];
+      const coveredValue = Math.max(
+        0,
+        item.baseWashPrice - item.tierDifferenceAmount,
+      );
+      b.visitId = visitId ?? null;
+      b.visitSlotMinutes = visitSlotMinutes;
+      b.paymentMethod =
+        item.cardAmountIfCredit > 0
+          ? BookingPaymentMethod.SPLIT
+          : BookingPaymentMethod.CREDIT;
+      b.creditsUsed = 0; // Reserved atomically only once card payment captures
+      b.voucherId = null;
+      b.cardAmount = item.cardAmountIfCredit.toFixed(2);
+      b.voucherCreditValue = coveredValue.toFixed(2);
+      b.sizeTierDifferenceAmount = item.tierDifferenceAmount.toFixed(2);
+      b.price = item.cardAmountIfCredit.toFixed(2);
+      await this.bookingRepo.save(b);
+    }
+
+    return bookings;
+  }
+
+  /**
+   * Called inside payment capture when a split/credit-pending Stripe checkout succeeds.
+   */
+  async finalizeSplitCreditReservation(bookingId: string): Promise<void> {
+    if (!this.vouchersService || !this.dataSource) return;
+
+    await this.dataSource.transaction(async (manager) => {
+      const booking = await manager.findOne(Booking, {
+        where: { bookingId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!booking) return;
+      if (
+        (booking.paymentMethod !== BookingPaymentMethod.SPLIT &&
+          booking.paymentMethod !== BookingPaymentMethod.CREDIT) ||
+        booking.creditsUsed > 0
+      ) {
+        return;
+      }
+
+      const vehicle = await manager.findOne(Vehicle, {
+        where: { vehicleId: booking.vehicleId },
+      });
+      if (!vehicle) throw new NotFoundException('Vehicle not found');
+
+      const alloc = await this.vouchersService!.allocateAndReserveCredit(
+        manager,
+        {
+          userId: booking.userId,
+          vehicle,
+          bookingId: booking.bookingId,
+          bookingTime: booking.bookingTime,
+        },
+      );
+
+      booking.creditsUsed = 1;
+      booking.voucherId = alloc.voucher.voucherId;
+      await manager.save(Booking, booking);
+    });
   }
 
   /**
@@ -676,6 +1084,26 @@ export class BookingsService {
     booking.status = newStatus;
     await this.bookingRepo.save(booking);
 
+    if (
+      this.vouchersService &&
+      this.dataSource &&
+      booking.creditsUsed > 0 &&
+      (newStatus === BookingStatus.COMPLETED ||
+        newStatus === BookingStatus.CANCELLED)
+    ) {
+      await this.dataSource.transaction(async (manager) => {
+        if (newStatus === BookingStatus.COMPLETED) {
+          await this.vouchersService!.markCreditUsed(manager, booking);
+        } else if (newStatus === BookingStatus.CANCELLED) {
+          await this.vouchersService!.releaseReservedCredit(
+            manager,
+            booking,
+            'Cancelled by detailer or admin',
+          );
+        }
+      });
+    }
+
     this.logger.log(
       `Booking ${bookingId} status changed from ${previousStatus} to ${newStatus} by admin`,
     );
@@ -730,6 +1158,14 @@ export class BookingsService {
       customerPhone: cust?.phoneNumber ?? undefined,
       stripePaymentIntentId:
         booking.payment?.stripePaymentIntentId ?? undefined,
+      visitId: booking.visitId ?? null,
+      visitSlotMinutes: booking.visitSlotMinutes ?? null,
+      paymentMethod: booking.paymentMethod ?? BookingPaymentMethod.CARD,
+      creditsUsed: booking.creditsUsed ?? 0,
+      cardAmount: booking.cardAmount ?? booking.price,
+      voucherCreditValue: booking.voucherCreditValue ?? '0.00',
+      sizeTierDifferenceAmount: booking.sizeTierDifferenceAmount ?? '0.00',
+      voucherId: booking.voucherId ?? null,
     };
   }
 
@@ -815,6 +1251,26 @@ export class BookingsService {
         toBusinessDateKey(booking.bookingTime)
       ) {
         await this.assertBookingDateNotBlocked(newBookingTime);
+      }
+      if (
+        this.vouchersService &&
+        this.dataSource &&
+        booking.creditsUsed > 0 &&
+        booking.vehicle
+      ) {
+        const settings = await this.vouchersService.getVoucherSettings();
+        const pace = await this.vouchersService.evaluateVehiclePaceEligibility(
+          this.dataSource.manager,
+          booking.vehicle,
+          newBookingTime,
+          settings.paceLimitDays,
+          booking.bookingId,
+        );
+        if (!pace.eligible) {
+          throw new BadRequestException(
+            pace.blockingReason ?? 'Rescheduled date violates pace limit',
+          );
+        }
       }
       booking.bookingTime = newBookingTime;
     }

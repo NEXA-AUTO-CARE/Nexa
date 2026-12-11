@@ -118,6 +118,14 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   uprn?: string | null;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Use an eligible NEXA Care voucher credit for this booking',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useCredits?: boolean;
 }
 
 export class CreateBatchBookingDto {
@@ -206,6 +214,14 @@ export class CreateBatchBookingDto {
   @IsOptional()
   @IsString()
   uprn?: string | null;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Use eligible NEXA Care voucher credits for this batch visit',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useCredits?: boolean;
 }
 
 export class RebookDto {

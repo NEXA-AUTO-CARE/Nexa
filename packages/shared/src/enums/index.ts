@@ -6,3 +6,4 @@ export * from './photo-type.enum.js';
 export * from './permission.enum.js';
 export * from './promotion-status.enum.js';
 export * from './promotion-type.enum.js';
+export * from './voucher.enum.js';

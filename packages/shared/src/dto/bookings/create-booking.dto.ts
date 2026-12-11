@@ -24,6 +24,8 @@ export interface CreateBookingDto {
   postTown?: string | null;
   postcode?: string | null;
   uprn?: string | null;
+  /** Whether to apply an eligible NEXA Care voucher credit to this booking. */
+  useCredits?: boolean;
 }
 
 export interface CreateBatchBookingDto {
@@ -42,6 +44,8 @@ export interface CreateBatchBookingDto {
   postTown?: string | null;
   postcode?: string | null;
   uprn?: string | null;
+  /** Whether to apply an eligible NEXA Care voucher credit to this booking. */
+  useCredits?: boolean;
 }
 
 export interface RebookDto {

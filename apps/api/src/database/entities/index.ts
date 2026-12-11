@@ -22,3 +22,7 @@ export {
   type NotificationChannelType,
   type NotificationDeliveryStatus,
 } from './notification-log.entity';
+export { Partner } from './partner.entity';
+export { VoucherBatch } from './voucher-batch.entity';
+export { Voucher } from './voucher.entity';
+export { CreditLedgerEntry } from './credit-ledger-entry.entity';

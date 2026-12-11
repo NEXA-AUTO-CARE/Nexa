@@ -13,12 +13,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, Check, CheckCircle2, ChevronRight, Phone, Send, Sparkles, X, Car } from "lucide-react";
+import { Calendar, Check, CheckCircle2, ChevronRight, Phone, Send, Sparkles, X, Car, Ticket, AlertTriangle } from "lucide-react";
 import { AddressFinder } from "@ideal-postcodes/react";
 import "@ideal-postcodes/react/css/address-finder.min.css";
 import { useAuth } from "../contexts/AuthContext";
 import { useAddons } from "../hooks/useAddons";
 import { useVehicles } from "../hooks/useVehicles";
+import { useMyCredits } from "../hooks/useVouchers";
 import { api } from "../lib/api-client";
 import { trackBookingCreated, trackCorporateEnquirySubmitted } from "../lib/analytics";
 import { describeError } from "../lib/errors";
@@ -31,6 +32,7 @@ const BookingPage = () => {
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
   const { vehicles, isLoading } = useVehicles();
+  const { totalAvailableCredits, earliestExpiry, vehicleEligibility, creditSummary } = useMyCredits();
   const { addons } = useAddons();
   const { toast } = useToast();
   const { priceFor, labelFor, serviceLabelFor, customerTypes = ["Individual", "Corporate"], timeSlots = [], blockedDates = [] } = useSettings();
@@ -336,6 +338,28 @@ const BookingPage = () => {
       {/* INDIVIDUAL BOOKING FORM FLOW */}
       {!isCorporateFlow && (
         <>
+          {totalAvailableCredits > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="glass-card p-3.5 border border-primary/25 bg-primary/5 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5">
+                <Ticket className="h-4 w-4 text-primary shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold">
+                    {totalAvailableCredits} NEXA Care Credit{totalAvailableCredits === 1 ? "" : "s"} Available
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {earliestExpiry
+                      ? `Earliest expiry: ${new Date(earliestExpiry).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · Choose credit or card at checkout`
+                      : "Choose credit or card at checkout"}
+                  </p>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
           {/* Vehicle Selection */}
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
             <div className="flex items-center justify-between mb-2">
@@ -371,6 +395,7 @@ const BookingPage = () => {
               ) : (
                 vehicles.map((v) => {
                   const isSelected = effectiveVehicleIds.includes(v.vehicleId);
+                  const paceInfo = vehicleEligibility.find((e) => e.vehicleId === v.vehicleId);
                   return (
                     <button
                       key={v.vehicleId}
@@ -397,6 +422,11 @@ const BookingPage = () => {
                         <p className="text-xs text-muted-foreground truncate">
                           {v.registrationNumber} · {labelFor(v.vehicleType)}
                         </p>
+                        {totalAvailableCredits > 0 && paceInfo && !paceInfo.eligible && (
+                          <p className="text-[11px] text-amber-400 mt-0.5 truncate">
+                            {paceInfo.blockingReason}
+                          </p>
+                        )}
                       </div>
                       <span className="text-xs font-heading font-bold text-primary shrink-0">
                         £{priceFor(v.vehicleType)}
@@ -406,6 +436,14 @@ const BookingPage = () => {
                 })
               )}
             </div>
+            {totalAvailableCredits > 0 && effectiveVehicleIds.length > (creditSummary?.maxVehiclesPerVisit ?? 2) && (
+              <div className="mt-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-300 flex items-center gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Voucher credit visits allow up to {creditSummary?.maxVehiclesPerVisit ?? 2} vehicles per visit. Booking {effectiveVehicleIds.length} vehicles will use standard card checkout.
+                </span>
+              </div>
+            )}
           </motion.div>
 
           {/* Service Info */}

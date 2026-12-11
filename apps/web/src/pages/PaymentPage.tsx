@@ -1,21 +1,28 @@
 import { useState, useRef, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import type { BookingResponse } from "@nexa/shared";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { BookingCheckoutPreviewResponse, BookingResponse } from "@nexa/shared";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
-import { CreditCard, Shield, Check, FileText, AlertTriangle } from "lucide-react";
+import { CreditCard, Shield, Check, FileText, AlertTriangle, Ticket } from "lucide-react";
 import { PaymentModal } from "../components/payment/PaymentModal";
 import { api } from "../lib/api-client";
-import { trackPaymentInitiated, trackPurchaseCompleted } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
+import { useToast } from "@/hooks/use-toast";
 
 function formatWhen(iso?: string) {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function formatExpiry(iso?: string | null) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function parseBoldText(text: string): ReactNode[] {
@@ -78,6 +85,8 @@ function parseInlineElements(text: string): ReactNode {
 
 const PaymentPage = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
   const location = useLocation() as {
     state?: { bookingId?: string; bookingIds?: string[] };
     search?: string;
@@ -106,6 +115,7 @@ const PaymentPage = () => {
   const initingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [agreed, setAgreed] = useState(false);
+  const [paymentChoice, setPaymentChoice] = useState<"credit" | "card" | null>(null);
 
   const { data: bookings = [] } = useQuery<BookingResponse[]>({
     queryKey: ["bookings-checkout", ...bookingIds],
@@ -121,9 +131,32 @@ const PaymentPage = () => {
     enabled: bookingIds.length > 0,
   });
 
+  const { data: creditPreview } = useQuery<BookingCheckoutPreviewResponse>({
+    queryKey: ["vouchers", "checkout-preview", ...bookingIds],
+    queryFn: async () => {
+      const addonIdsByVehicle: Record<string, string[]> = {};
+      for (const b of bookings) {
+        addonIdsByVehicle[b.vehicleId] = (b.addons ?? []).map((a) => a.addonId);
+      }
+      const { data } = await api.post<BookingCheckoutPreviewResponse>(
+        "/vouchers/checkout-preview",
+        {
+          vehicleIds: bookings.map((b) => b.vehicleId),
+          addonIdsByVehicle,
+          bookingTime: bookings[0].bookingTime,
+        },
+      );
+      return data;
+    },
+    enabled: bookings.length > 0,
+  });
+
   if (!primaryBookingId) return <Navigate to="/book" replace />;
 
   const booking = bookings[0];
+  const resolvedChoice: "credit" | "card" =
+    paymentChoice ?? (creditPreview?.hasValidCredits ? "credit" : "card");
+  const usingCredits = resolvedChoice === "credit" && !!creditPreview?.hasValidCredits;
 
   const startPayment = async () => {
     if (!agreed || initingRef.current) {
@@ -136,17 +169,37 @@ const PaymentPage = () => {
     setIniting(true);
     setError(null);
     try {
-      const { data } = await api.post<{ clientSecret: string; amount: string }>("/payments/intent", {
+      if (usingCredits && creditPreview && creditPreview.totalCardIfCredit === 0) {
+        await api.post("/bookings/confirm-with-credits", { bookingIds });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["vouchers"] }),
+          queryClient.invalidateQueries({ queryKey: ["bookings"] }),
+        ]);
+        toast({
+          title: "Booking Confirmed with NEXA Care Credit!",
+          description: `${creditPreview.creditsRequired} credit${creditPreview.creditsRequired === 1 ? "" : "s"} reserved for your wash.`,
+        });
+        navigate("/bookings", { replace: true });
+        return;
+      }
+
+      const { data } = await api.post<{ clientSecret?: string; amount: string }>("/payments/intent", {
         bookingId: primaryBookingId,
         bookingIds,
+        useCredits: usingCredits,
       });
+
+      if (!data.clientSecret) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["vouchers"] }),
+          queryClient.invalidateQueries({ queryKey: ["bookings"] }),
+        ]);
+        navigate("/bookings", { replace: true });
+        return;
+      }
+
       setClientSecret(data.clientSecret);
       setAmount(data.amount);
-      trackPaymentInitiated({
-        bookingIds,
-        value: parseFloat(data.amount) || totalVal,
-        bookings,
-      });
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -155,22 +208,26 @@ const PaymentPage = () => {
     }
   };
 
-  // Price breakdown calculations (booking fee charged once per checkout)
-  const totalVal = bookings.reduce((sum, b) => sum + parseFloat(b.price || "0.00"), 0);
+  // Price breakdown calculations
+  const cardOnlyTotalVal = creditPreview
+    ? creditPreview.totalCardIfCardOnly
+    : bookings.reduce((sum, b) => sum + parseFloat(b.price || "0.00"), 0);
   const addonsTotal = bookings.reduce(
     (sum, b) => sum + (b.addons?.reduce((aSum, a) => aSum + parseFloat(a.price), 0) ?? 0),
     0,
   );
-  const configuredFee = parseFloat(settings.bookingFee || "1.49");
-  const remainderAfterAddons = Math.round((totalVal - addonsTotal) * 100) / 100;
-  const hasBookingFeeIncluded =
-    bookings.length > 0 &&
-    configuredFee > 0 &&
-    (configuredFee % 1 === 0
-      ? remainderAfterAddons >= configuredFee
-      : Math.abs((remainderAfterAddons % 1) - (configuredFee % 1)) < 0.01);
-  const bookingFee = hasBookingFeeIncluded ? configuredFee : 0;
-  const baseServicePrice = Math.max(0, totalVal - addonsTotal - bookingFee);
+  const tierUpgradeTotal = creditPreview
+    ? creditPreview.vehicles.reduce((s, v) => s + v.tierDifferenceAmount, 0)
+    : 0;
+  const bookingFee = usingCredits
+    ? 0
+    : (creditPreview?.bookingFeeIfCardOnly ?? parseFloat(settings.bookingFee || "0"));
+  const baseServicePrice = Math.max(0, cardOnlyTotalVal - addonsTotal - (creditPreview?.bookingFeeIfCardOnly ?? 0));
+  const totalPayableNow = usingCredits
+    ? (creditPreview?.totalCardIfCredit ?? 0)
+    : cardOnlyTotalVal;
+
+  const blockedReason = creditPreview?.vehicles.find((v) => v.creditReasonBlocked)?.creditReasonBlocked;
 
   // Dynamic Terms & Conditions parsing
   const lines = (settings.termsAndConditions || "")
@@ -187,10 +244,8 @@ const PaymentPage = () => {
       listItems.push(match[1]);
     } else if (line.startsWith("#")) {
       parsedTitle = line.replace(/^#+\s+/, "");
-    } else {
-      if (listItems.length === 0) {
-        parsedTitle = line;
-      }
+    } else if (listItems.length === 0) {
+      parsedTitle = line;
     }
   });
 
@@ -203,6 +258,76 @@ const PaymentPage = () => {
         <p className="text-sm text-muted-foreground mt-1">Review details and confirm your booking</p>
       </motion.div>
 
+      {/* NEXA CARE CREDITS SELECTOR — hidden if customer has 0 valid credits and none expired/blocked */}
+      {creditPreview && creditPreview.hasValidCredits && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.05 }}
+          className="glass-card p-5 space-y-3 border border-primary/30 bg-primary/5"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Ticket className="h-4 w-4 text-primary" />
+              <h2 className="font-heading font-semibold text-sm">
+                Payment Method ({creditPreview.totalAvailableCredits} Credit{creditPreview.totalAvailableCredits === 1 ? "" : "s"} Available)
+              </h2>
+            </div>
+            {creditPreview.earliestExpiry && (
+              <span className="text-[11px] text-muted-foreground">
+                Expires {formatExpiry(creditPreview.earliestExpiry)}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setPaymentChoice("credit")}
+              className={`p-3 rounded-xl border text-left transition-all ${
+                resolvedChoice === "credit"
+                  ? "border-primary bg-primary/15 ring-1 ring-primary/30"
+                  : "border-border bg-secondary/50 hover:border-primary/40"
+              }`}
+            >
+              <p className="text-xs font-bold text-primary">
+                Use {creditPreview.creditsRequired} NEXA Care Credit{creditPreview.creditsRequired === 1 ? "" : "s"}
+              </p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {creditPreview.totalCardIfCredit === 0
+                  ? "Covers basic wash — £0.00 card charge"
+                  : `Basic wash covered + £${creditPreview.totalCardIfCredit.toFixed(2)} by card`}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPaymentChoice("card")}
+              className={`p-3 rounded-xl border text-left transition-all ${
+                resolvedChoice === "card"
+                  ? "border-primary bg-primary/15 ring-1 ring-primary/30"
+                  : "border-border bg-secondary/50 hover:border-primary/40"
+              }`}
+            >
+              <p className="text-xs font-bold">Pay by Card</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Standard rate £{cardOnlyTotalVal.toFixed(2)} (keep your credits)
+              </p>
+            </button>
+          </div>
+        </motion.div>
+      )}
+
+      {creditPreview && !creditPreview.hasValidCredits && creditPreview.totalAvailableCredits > 0 && blockedReason && (
+        <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-300 flex items-start gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Credits cannot be applied to this booking</p>
+            <p className="text-muted-foreground mt-0.5">{blockedReason}</p>
+          </div>
+        </div>
+      )}
+
       {/* SUMMARY CARD */}
       <motion.div
         initial={{ opacity: 0, y: 10 }}
@@ -213,7 +338,7 @@ const PaymentPage = () => {
         <h2 className="font-heading font-semibold text-sm uppercase tracking-widest text-muted-foreground">
           Booking Summary
         </h2>
-        
+
         {/* DETAILS */}
         <div className="space-y-2 text-xs divide-y divide-border/40">
           <div className="flex justify-between py-2 first:pt-0 gap-4">
@@ -249,8 +374,21 @@ const PaymentPage = () => {
               {settings.serviceLabelFor()} (Tier Base
               {bookings.length > 1 ? ` × ${bookings.length} vehicles` : ""})
             </span>
-            <span>£{baseServicePrice.toFixed(2)}</span>
+            {usingCredits ? (
+              <span className="text-primary font-semibold">
+                Covered by {creditPreview?.creditsRequired} Credit{(creditPreview?.creditsRequired ?? 0) === 1 ? "" : "s"}
+              </span>
+            ) : (
+              <span>£{baseServicePrice.toFixed(2)}</span>
+            )}
           </div>
+
+          {usingCredits && tierUpgradeTotal > 0 && (
+            <div className="flex justify-between text-muted-foreground">
+              <span>Larger Vehicle Tier Upgrade</span>
+              <span>£{tierUpgradeTotal.toFixed(2)}</span>
+            </div>
+          )}
 
           {bookings.some((b) => b.addons && b.addons.length > 0) && (
             <div className="space-y-1.5 pl-3 border-l border-primary/20">
@@ -263,6 +401,7 @@ const PaymentPage = () => {
                     <span>
                       + {a.name}
                       {bookings.length > 1 ? ` (${b.vehicleSummary})` : ""}
+                      {usingCredits ? " (Card)" : ""}
                     </span>
                     <span>£{parseFloat(a.price).toFixed(2)}</span>
                   </div>
@@ -274,14 +413,16 @@ const PaymentPage = () => {
           <div className="flex justify-between text-muted-foreground">
             <span className="flex items-center gap-1">
               <span>Booking Fee</span>
-              <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded font-bold">Secure</span>
+              <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded font-bold">
+                {usingCredits ? "Waived" : "Secure"}
+              </span>
             </span>
             <span>£{bookingFee.toFixed(2)}</span>
           </div>
 
           <div className="border-t border-border pt-3.5 flex justify-between items-center text-sm font-semibold">
-            <span>Total Payable</span>
-            <span className="font-heading text-2xl font-bold text-primary">£{totalVal.toFixed(2)}</span>
+            <span>{usingCredits && totalPayableNow === 0 ? "Card Charge" : "Total Payable by Card"}</span>
+            <span className="font-heading text-2xl font-bold text-primary">£{totalPayableNow.toFixed(2)}</span>
           </div>
         </div>
       </motion.div>
@@ -327,31 +468,34 @@ const PaymentPage = () => {
         </label>
       </motion.div>
 
-      {/* STRIPE SECURED MEMO */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
-        className="glass-card p-4 flex items-center gap-3 border border-border/80"
-      >
-        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-secondary shrink-0">
-          <CreditCard className="h-5 w-5 text-muted-foreground" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium">Pay securely with card</p>
-          <p className="text-xs text-muted-foreground">Processed and encrypted by Stripe</p>
-        </div>
-      </motion.div>
+      {totalPayableNow > 0 && (
+        <>
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="glass-card p-4 flex items-center gap-3 border border-border/80"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-secondary shrink-0">
+              <CreditCard className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium">Pay securely with card</p>
+              <p className="text-xs text-muted-foreground">Processed and encrypted by Stripe</p>
+            </div>
+          </motion.div>
 
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.25 }}
-        className="flex items-center gap-2 text-xs text-muted-foreground pl-1"
-      >
-        <Shield className="h-3.5 w-3.5" />
-        <span>Secured SSL payment gateway.</span>
-      </motion.div>
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.25 }}
+            className="flex items-center gap-2 text-xs text-muted-foreground pl-1"
+          >
+            <Shield className="h-3.5 w-3.5" />
+            <span>Secured SSL payment gateway.</span>
+          </motion.div>
+        </>
+      )}
 
       {error && (
         <div className="p-3 rounded-lg border border-destructive/20 bg-destructive/5 text-xs text-destructive flex items-center gap-2">
@@ -369,7 +513,13 @@ const PaymentPage = () => {
           disabled={initing || !agreed}
         >
           <Check className="h-4 w-4" />
-          {initing ? "Preparing Checkout…" : `Confirm & Pay £${totalVal.toFixed(2)}`}
+          {initing
+            ? "Preparing Checkout…"
+            : usingCredits && totalPayableNow === 0
+              ? `Confirm with ${creditPreview?.creditsRequired ?? 1} Credit`
+              : usingCredits
+                ? `Use Credit & Pay £${totalPayableNow.toFixed(2)}`
+                : `Confirm & Pay £${totalPayableNow.toFixed(2)}`}
         </Button>
       </motion.div>
 
@@ -377,14 +527,9 @@ const PaymentPage = () => {
         <PaymentModal
           clientSecret={clientSecret}
           amount={amount}
-          onSuccess={(paymentIntentId) => {
-            trackPurchaseCompleted({
-              transactionId: paymentIntentId || bookingIds.join(","),
-              value: parseFloat(amount) || totalVal,
-              bookingIds,
-              bookings,
-            });
+          onSuccess={async () => {
             setClientSecret(null);
+            await queryClient.invalidateQueries({ queryKey: ["vouchers"] });
             navigate("/bookings");
           }}
           onCancel={() => setClientSecret(null)}
