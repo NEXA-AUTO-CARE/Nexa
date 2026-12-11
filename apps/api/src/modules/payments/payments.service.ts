@@ -350,9 +350,20 @@ export class PaymentsService {
           }
           if (payment.status !== newStatus) {
             if (newStatus === PaymentStatus.CAPTURED) {
-              await this.bookingsService.finalizeSplitCreditReservation?.(
-                payment.bookingId,
-              );
+              try {
+                await this.bookingsService.finalizeSplitCreditReservation?.(
+                  payment.bookingId,
+                );
+              } catch (err) {
+                this.logger.error(
+                  `Split credit reservation failed on capture for booking ${payment.bookingId}; refunding card portion`,
+                  err,
+                );
+                payment.status = PaymentStatus.CAPTURED;
+                await this.paymentRepo.save(payment);
+                await this.refundBookingPayment(payment.bookingId);
+                continue;
+              }
             }
             payment.status = newStatus;
             await this.paymentRepo.save(payment);
@@ -502,9 +513,20 @@ export class PaymentsService {
 
       if (payment.status !== newStatus) {
         if (newStatus === PaymentStatus.CAPTURED) {
-          await this.bookingsService.finalizeSplitCreditReservation?.(
-            payment.bookingId,
-          );
+          try {
+            await this.bookingsService.finalizeSplitCreditReservation?.(
+              payment.bookingId,
+            );
+          } catch (err) {
+            this.logger.error(
+              `Split credit reservation failed on webhook capture for booking ${payment.bookingId}; refunding card portion`,
+              err,
+            );
+            payment.status = PaymentStatus.CAPTURED;
+            await this.paymentRepo.save(payment);
+            await this.refundBookingPayment(payment.bookingId);
+            continue;
+          }
         }
         payment.status = newStatus;
         await this.paymentRepo.save(payment);

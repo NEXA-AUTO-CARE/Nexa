@@ -9,6 +9,7 @@ import { PaymentModal } from "../components/payment/PaymentModal";
 import { api } from "../lib/api-client";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
+import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 
 function formatWhen(iso?: string) {
@@ -108,6 +109,7 @@ const PaymentPage = () => {
           : [];
   const primaryBookingId = bookingIds[0];
   const settings = useSettings();
+  const { user } = useAuth();
 
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [amount, setAmount] = useState("0.00");
@@ -318,7 +320,46 @@ const PaymentPage = () => {
         </motion.div>
       )}
 
-      {creditPreview && !creditPreview.hasValidCredits && creditPreview.totalAvailableCredits > 0 && blockedReason && (
+      {creditPreview && creditPreview.requiresCustomInvoice && (
+        <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-2.5">
+          <div className="flex items-start gap-2 text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Custom Invoice Required (Larger Vehicle Tier)</p>
+              <p className="text-muted-foreground mt-0.5">
+                Vehicles larger than standard tiers cannot use voucher credits and require a custom invoice from our team.
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={async () => {
+              try {
+                await api.post("/corporate-fleet", {
+                  companyName: user?.displayName || "Individual / Custom Vehicle",
+                  fleetSize: bookings.length || 1,
+                  contactPerson: user?.displayName || "Customer",
+                  businessEmail: user?.email || "customer@nexaautocare.co.uk",
+                  businessPhone: user?.phoneNumber || booking?.servicePhone || "+447700900000",
+                });
+                toast({
+                  title: "Custom Invoice Request Sent",
+                  description: "Our team will prepare a custom invoice and contact you shortly.",
+                });
+                navigate("/bookings", { replace: true });
+              } catch (err) {
+                setError(describeError(err));
+              }
+            }}
+          >
+            Request Custom Invoice
+          </Button>
+        </div>
+      )}
+
+      {creditPreview && !creditPreview.requiresCustomInvoice && !creditPreview.hasValidCredits && creditPreview.totalAvailableCredits > 0 && blockedReason && (
         <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-300 flex items-start gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <div>
