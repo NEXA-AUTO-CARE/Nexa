@@ -851,6 +851,45 @@ export default function AdminVouchersPage() {
                   </tbody>
                 </table>
               </div>
+
+              <div className="rounded-2xl border border-nexa-border-subtle bg-nexa-bg/80 p-5 space-y-3 overflow-x-auto">
+                <h3 className="font-semibold text-sm">
+                  Vouchers Close to Expiry ({usageReport.expiringVouchers.length})
+                </h3>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs text-nexa-text-secondary border-b border-nexa-border-subtle">
+                      <th className="pb-2">Code</th>
+                      <th className="pb-2">Tier</th>
+                      <th className="pb-2 text-right">Credits Left</th>
+                      <th className="pb-2">Expires</th>
+                      <th className="pb-2 text-right">Days Left</th>
+                      <th className="pb-2">Customer (Consented Only)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-nexa-border-subtle/50">
+                    {usageReport.expiringVouchers.map((ev) => (
+                      <tr key={ev.voucherId}>
+                        <td className="py-2.5 font-mono text-xs">{ev.code}</td>
+                        <td className="py-2.5 text-xs">{TIER_LABELS[ev.sizeTier] ?? ev.sizeTier}</td>
+                        <td className="py-2.5 text-right text-amber-400 font-semibold">{ev.creditsRemaining}</td>
+                        <td className="py-2.5 text-xs">{new Date(ev.expiresAt).toLocaleDateString('en-GB')}</td>
+                        <td className="py-2.5 text-right">{ev.daysUntilExpiry}d</td>
+                        <td className="py-2.5 text-xs text-nexa-text-secondary">
+                          {ev.customerName ?? 'Consent not given'}
+                        </td>
+                      </tr>
+                    ))}
+                    {usageReport.expiringVouchers.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-4 text-center text-nexa-text-secondary text-xs">
+                          No active vouchers close to expiry.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

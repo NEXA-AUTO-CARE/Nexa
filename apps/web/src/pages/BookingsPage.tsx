@@ -81,7 +81,12 @@ const BookingsPage = () => {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium truncate">{b.vehicleSummary}</p>
                     <p className="text-xs text-muted-foreground">
-                      £{b.price} · {formatDate(b.bookingTime)}
+                      {b.paymentMethod === 'credit'
+                        ? '1 Credit (£0.00)'
+                        : b.paymentMethod === 'split'
+                          ? `1 Credit + £${b.price}`
+                          : `£${b.price}`}{' '}
+                      · {formatDate(b.bookingTime)}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
