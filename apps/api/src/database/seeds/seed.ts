@@ -43,8 +43,31 @@ async function seed() {
     );
   }
 
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ALLOW_PRODUCTION_SEED !== 'true'
+  ) {
+    throw new Error(
+      'Refusing to run database seed in production without ALLOW_PRODUCTION_SEED=true.',
+    );
+  }
+
+  const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD;
+  if (
+    !seedAdminPassword ||
+    seedAdminPassword.length < 12 ||
+    !/[A-Z]/.test(seedAdminPassword) ||
+    !/[a-z]/.test(seedAdminPassword) ||
+    !/[0-9]/.test(seedAdminPassword) ||
+    !/[^A-Za-z0-9]/.test(seedAdminPassword)
+  ) {
+    throw new Error(
+      'SEED_ADMIN_PASSWORD must be set (>= 12 chars with uppercase, lowercase, digit, and symbol).',
+    );
+  }
+
   console.log('Seeding admin users...');
-  const passwordHash = await bcrypt.hash('Password123!', 10);
+  const passwordHash = await bcrypt.hash(seedAdminPassword, 12);
 
   const superAdmin = userRepo.create({
     firstName: 'Super',
