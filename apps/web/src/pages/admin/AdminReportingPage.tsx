@@ -3,8 +3,10 @@ import {
   BookingStatus,
   PaymentStatus,
   ServiceType,
+  type ReportCustomerTypeFilter,
   type ReportDateField,
   type ReportGroupBy,
+  type ReportPromoFilter,
   type ReportingAnalyticsResponse,
   type ReportingQueryParams,
 } from '@nexa/shared'
@@ -28,10 +30,13 @@ import {
   BarChart3,
   Building2,
   Calendar,
+  Car,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Columns3,
+  CreditCard,
   Download,
   FileSpreadsheet,
   FileText,
@@ -40,11 +45,13 @@ import {
   MapPin,
   Percent,
   RefreshCw,
+  Repeat,
   RotateCcw,
   Search,
   Sparkles,
   Star,
   Store,
+  Tag,
   TrendingUp,
   Users,
 } from 'lucide-react'
@@ -72,7 +79,10 @@ const ESSENTIAL_FINANCE_COLUMNS: BookingCsvColumnKey[] = [
   'status',
   'paymentStatus',
   'serviceType',
+  'vehicleCategory',
   'customerName',
+  'customerSegment',
+  'isPromo',
   'vendorName',
   'originalPrice',
   'discountAmount',
@@ -88,18 +98,22 @@ const OPERATIONS_COLUMNS: BookingCsvColumnKey[] = [
   'status',
   'paymentStatus',
   'serviceType',
+  'vehicleCategory',
   'vehicleSummary',
   'customerName',
+  'customerSegment',
+  'repeatStatus',
   'customerPhone',
   'serviceAddress',
   'postcode',
   'addons',
+  'isPromo',
   'vendorName',
   'vendorCompany',
 ]
 
 type DatePresetKey = '7d' | '30d' | '90d' | 'mtd' | 'all'
-type ReportTabKey = 'bookings' | 'vendors' | 'addons_geo' | 'mix'
+type ReportTabKey = 'bookings' | 'vehicles_promo' | 'vendors' | 'addons_geo' | 'mix'
 
 function formatDateInput(date: Date): string {
   return date.toISOString().slice(0, 10)
@@ -120,6 +134,27 @@ function getPresetDates(preset: DatePresetKey): { startDate: string; endDate: st
   const start = new Date(now)
   start.setUTCDate(start.getUTCDate() - (days - 1))
   return { startDate: formatDateInput(start), endDate }
+}
+
+function getRollingMonthOptions(count = 7): Array<{ key: string; label: string; startDate: string; endDate: string }> {
+  const now = new Date()
+  const list: Array<{ key: string; label: string; startDate: string; endDate: string }> = []
+  for (let i = 0; i < count; i++) {
+    const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0))
+    const label = new Intl.DateTimeFormat('en-GB', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(first)
+    list.push({
+      key: `${first.getUTCFullYear()}-${String(first.getUTCMonth() + 1).padStart(2, '0')}`,
+      label,
+      startDate: formatDateInput(first),
+      endDate: formatDateInput(last),
+    })
+  }
+  return list
 }
 
 function formatGbp(value: number | string): string {
@@ -148,9 +183,11 @@ export default function AdminReportingPage() {
   const { toast } = useToast()
 
   const initialRange = useMemo(() => getPresetDates('30d'), [])
+  const monthOptions = useMemo(() => getRollingMonthOptions(7), [])
 
   // Filter state
-  const [activePreset, setActivePreset] = useState<DatePresetKey>('30d')
+  const [activePreset, setActivePreset] = useState<DatePresetKey | 'custom'>('30d')
+  const [selectedMonth, setSelectedMonth] = useState<string>('')
   const [startDate, setStartDate] = useState(initialRange.startDate)
   const [endDate, setEndDate] = useState(initialRange.endDate)
   const [groupBy, setGroupBy] = useState<ReportGroupBy>('day')
@@ -158,6 +195,9 @@ export default function AdminReportingPage() {
   const [status, setStatus] = useState<string>('')
   const [paymentStatus, setPaymentStatus] = useState<string>('')
   const [serviceType, setServiceType] = useState<string>('')
+  const [vehicleCategory, setVehicleCategory] = useState<string>('')
+  const [promoFilter, setPromoFilter] = useState<ReportPromoFilter>('all')
+  const [customerType, setCustomerType] = useState<ReportCustomerTypeFilter>('all')
   const [vendorId, setVendorId] = useState<string>('')
   const [postcode, setPostcode] = useState<string>('')
   const [searchInput, setSearchInput] = useState<string>('')
@@ -167,6 +207,7 @@ export default function AdminReportingPage() {
 
   // UI state
   const [activeTab, setActiveTab] = useState<ReportTabKey>('bookings')
+  const [trendMode, setTrendMode] = useState<'revenue' | 'washes'>('revenue')
   const [showColumnPicker, setShowColumnPicker] = useState(false)
   const [selectedColumns, setSelectedColumns] = useState<BookingCsvColumnKey[]>(() =>
     BOOKING_CSV_COLUMN_DEFINITIONS.map((c) => c.key),
@@ -199,6 +240,9 @@ export default function AdminReportingPage() {
       status: (status || undefined) as BookingStatus | undefined,
       paymentStatus: (paymentStatus || undefined) as PaymentStatus | undefined,
       serviceType: (serviceType || undefined) as ServiceType | undefined,
+      vehicleCategory: vehicleCategory || undefined,
+      promoFilter,
+      customerType,
       vendorId: vendorId || undefined,
       postcode: postcode.trim() || undefined,
       search: debouncedSearch || undefined,
@@ -211,6 +255,9 @@ export default function AdminReportingPage() {
       status,
       paymentStatus,
       serviceType,
+      vehicleCategory,
+      promoFilter,
+      customerType,
       vendorId,
       postcode,
       debouncedSearch,
@@ -287,6 +334,7 @@ export default function AdminReportingPage() {
 
   const handlePresetSelect = (preset: DatePresetKey) => {
     setActivePreset(preset)
+    setSelectedMonth('')
     const range = getPresetDates(preset)
     setStartDate(range.startDate)
     setEndDate(range.endDate)
@@ -296,9 +344,25 @@ export default function AdminReportingPage() {
     setPage(1)
   }
 
+  const handleMonthSelect = (monthKey: string) => {
+    setSelectedMonth(monthKey)
+    if (!monthKey) {
+      handlePresetSelect('all')
+      return
+    }
+    const found = monthOptions.find((m) => m.key === monthKey)
+    if (!found) return
+    setActivePreset('custom')
+    setStartDate(found.startDate)
+    setEndDate(found.endDate)
+    setGroupBy('day')
+    setPage(1)
+  }
+
   const handleResetFilters = () => {
     const range = getPresetDates('30d')
     setActivePreset('30d')
+    setSelectedMonth('')
     setStartDate(range.startDate)
     setEndDate(range.endDate)
     setGroupBy('day')
@@ -306,6 +370,9 @@ export default function AdminReportingPage() {
     setStatus('')
     setPaymentStatus('')
     setServiceType('')
+    setVehicleCategory('')
+    setPromoFilter('all')
+    setCustomerType('all')
     setVendorId('')
     setPostcode('')
     setSearchInput('')
@@ -376,6 +443,7 @@ export default function AdminReportingPage() {
   }
 
   const kpis = data?.kpis
+  const pendingSchedule = data?.pendingSchedule
   const vendorOptions = data?.vendorPerformance ?? []
 
   return (
@@ -387,19 +455,17 @@ export default function AdminReportingPage() {
     >
       {/* HEADER + PRIMARY EXPORT ACTIONS */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-nexa-mint/15 border border-nexa-mint/25 flex items-center justify-center text-nexa-mint">
-              <BarChart3 className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="font-display font-bold text-3xl text-nexa-text tracking-tight">
-                Reporting & Analytics
-              </h1>
-              <p className="text-nexa-text-secondary text-sm">
-                Commercial performance, detailer utilization, and filtered CSV, Excel & PDF exports.
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-xl bg-nexa-mint/15 border border-nexa-mint/25 flex items-center justify-center text-nexa-mint">
+            <BarChart3 className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="font-display font-bold text-3xl text-nexa-text tracking-tight">
+              Reporting & Analytics
+            </h1>
+            <p className="text-nexa-text-secondary text-sm">
+              Operations washes, promo & repeat tracking, pending schedule, and CSV/Excel/PDF exports.
+            </p>
           </div>
         </div>
 
@@ -587,6 +653,20 @@ export default function AdminReportingPage() {
                 {p.label}
               </button>
             ))}
+
+            <select
+              aria-label="Filter by month"
+              value={selectedMonth}
+              onChange={(e) => handleMonthSelect(e.target.value)}
+              className="nexa-select text-xs w-auto py-1.5 ml-1"
+            >
+              <option value="">Month: Pick…</option>
+              {monthOptions.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-2">
@@ -610,7 +690,7 @@ export default function AdminReportingPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
           <div>
             <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
               From Date
@@ -619,7 +699,8 @@ export default function AdminReportingPage() {
               type="date"
               value={startDate}
               onChange={(e) => {
-                setActivePreset('all')
+                setActivePreset('custom')
+                setSelectedMonth('')
                 setStartDate(e.target.value)
                 setPage(1)
               }}
@@ -635,7 +716,8 @@ export default function AdminReportingPage() {
               type="date"
               value={endDate}
               onChange={(e) => {
-                setActivePreset('all')
+                setActivePreset('custom')
+                setSelectedMonth('')
                 setEndDate(e.target.value)
                 setPage(1)
               }}
@@ -672,6 +754,61 @@ export default function AdminReportingPage() {
               <option value="day">Daily</option>
               <option value="week">Weekly</option>
               <option value="month">Monthly</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
+              Vehicle Category
+            </label>
+            <select
+              value={vehicleCategory}
+              onChange={(e) => {
+                setVehicleCategory(e.target.value)
+                setPage(1)
+              }}
+              className="nexa-select text-xs"
+            >
+              <option value="">All Categories</option>
+              <option value="small_car">Small Car</option>
+              <option value="family_car">Family Car</option>
+              <option value="large_suv_van">Large SUV / Van</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
+              Promo vs Non-Promo
+            </label>
+            <select
+              value={promoFilter}
+              onChange={(e) => {
+                setPromoFilter(e.target.value as ReportPromoFilter)
+                setPage(1)
+              }}
+              className="nexa-select text-xs"
+            >
+              <option value="all">All Bookings</option>
+              <option value="promo">Promo Only</option>
+              <option value="non_promo">Non-Promo Only</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
+              Customer Type
+            </label>
+            <select
+              value={customerType}
+              onChange={(e) => {
+                setCustomerType(e.target.value as ReportCustomerTypeFilter)
+                setPage(1)
+              }}
+              className="nexa-select text-xs"
+            >
+              <option value="all">All Customers</option>
+              <option value="individual">Individual</option>
+              <option value="corporate">Corporate</option>
             </select>
           </div>
 
@@ -760,33 +897,29 @@ export default function AdminReportingPage() {
 
           <div>
             <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
-              Postcode Prefix
+              Postcode / Search
             </label>
-            <input
-              type="text"
-              placeholder="e.g. AB10"
-              value={postcode}
-              onChange={(e) => {
-                setPostcode(e.target.value)
-                setPage(1)
-              }}
-              className="nexa-input text-xs uppercase"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-nexa-text-secondary mb-1">
-              Search Bookings
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-nexa-text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="flex gap-1.5">
               <input
                 type="text"
-                placeholder="Ref, customer, reg, street..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                className="nexa-input text-xs pl-8"
+                placeholder="AB10"
+                value={postcode}
+                onChange={(e) => {
+                  setPostcode(e.target.value)
+                  setPage(1)
+                }}
+                className="nexa-input text-xs uppercase w-20 shrink-0"
               />
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-nexa-text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Ref, customer, reg…"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="nexa-input text-xs pl-8"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -816,26 +949,27 @@ export default function AdminReportingPage() {
         <div className="flex flex-col items-center justify-center min-h-[45vh] space-y-3">
           <div className="h-10 w-10 animate-spin rounded-full border-2 border-nexa-mint/30 border-t-nexa-mint" />
           <span className="text-xs text-nexa-text-secondary">
-            Crunching booking, revenue & vendor metrics…
+            Crunching operations washes, promo, retention & revenue metrics…
           </span>
         </div>
       ) : (
         data &&
-        kpis && (
+        kpis &&
+        pendingSchedule && (
           <>
-            {/* EXECUTIVE KPI CARDS */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {/* EXECUTIVE & OPERATIONS KPI GRID (8 CARDS) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="glass-card p-5 glow-teal flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
-                    Net Revenue
+                    Revenue Collected
                   </span>
                   <div className="w-9 h-9 rounded-xl bg-nexa-mint/15 flex items-center justify-center text-nexa-mint">
                     <TrendingUp className="w-4 h-4" />
                   </div>
                 </div>
                 <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
                     {formatGbp(kpis.netRevenue)}
                   </div>
                   <p className="text-[11px] text-nexa-text-secondary mt-1">
@@ -855,12 +989,12 @@ export default function AdminReportingPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
                     {kpis.totalBookings}
                   </div>
                   <p className="text-[11px] text-nexa-text-secondary mt-1">
                     {kpis.confirmedPaidBookings} paid · {kpis.unpaidBookings} unpaid ·{' '}
-                    {kpis.cancelledBookings} cancelled
+                    {kpis.failedPayments} failed · {kpis.cancelledRefundedCount} canc/ref
                   </p>
                 </div>
               </div>
@@ -868,38 +1002,19 @@ export default function AdminReportingPage() {
               <div className="glass-card p-5 flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
-                    Avg Order Value
-                  </span>
-                  <div className="w-9 h-9 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                </div>
-                <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
-                    {formatGbp(kpis.averageOrderValue)}
-                  </div>
-                  <p className="text-[11px] text-nexa-text-secondary mt-1">
-                    Discounts given: {formatGbp(kpis.totalDiscounts)} · Refunded:{' '}
-                    {formatGbp(kpis.refundedAmount)} ({kpis.refundedBookings})
-                  </p>
-                </div>
-              </div>
-
-              <div className="glass-card p-5 flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
-                    Completion & Cancellation
+                    Washes Fulfilled
                   </span>
                   <div className="w-9 h-9 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
                     <CheckCircle2 className="w-4 h-4" />
                   </div>
                 </div>
                 <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
-                    {kpis.completionRate.toFixed(1)}%
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
+                    {kpis.totalWashesFulfilled}
                   </div>
                   <p className="text-[11px] text-nexa-text-secondary mt-1">
-                    {kpis.completedBookings} completed · {kpis.cancellationRate.toFixed(1)}% cancelled
+                    {kpis.promoWashesFulfilled} promo · {kpis.nonPromoWashesFulfilled} non-promo ·{' '}
+                    {kpis.completionRate.toFixed(1)}% rate
                   </p>
                 </div>
               </div>
@@ -907,56 +1022,249 @@ export default function AdminReportingPage() {
               <div className="glass-card p-5 flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
-                    Customer Retention & CSAT
+                    Promo vs Non-Promo
+                  </span>
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-400">
+                    <Tag className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
+                    {formatGbp(kpis.promoRevenue)}
+                  </div>
+                  <p className="text-[11px] text-nexa-text-secondary mt-1">
+                    {kpis.promoBookingsCount} promo ({kpis.promoWashesPending} pending) · Non-promo{' '}
+                    {formatGbp(kpis.nonPromoRevenue)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="glass-card p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
+                    Returning & Repeat
+                  </span>
+                  <div className="w-9 h-9 rounded-xl bg-cyan-500/15 flex items-center justify-center text-cyan-400">
+                    <Repeat className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
+                    {kpis.returningCustomersCount}{' '}
+                    <span className="text-sm font-semibold text-nexa-text-secondary">customers</span>
+                  </div>
+                  <p className="text-[11px] text-nexa-text-secondary mt-1">
+                    {kpis.repeatWashesCount} repeat washes · {kpis.newCustomerWashesCount} new-customer washes
+                  </p>
+                </div>
+              </div>
+
+              <div className="glass-card p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
+                    Unpaid & Failed
+                  </span>
+                  <div className="w-9 h-9 rounded-xl bg-rose-500/15 flex items-center justify-center text-rose-400">
+                    <CreditCard className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
+                    {kpis.unpaidBookings} / {kpis.failedPayments}
+                  </div>
+                  <p className="text-[11px] text-nexa-text-secondary mt-1">
+                    Unpaid {formatGbp(kpis.unpaidBookingsAmount)} · Failed{' '}
+                    {formatGbp(kpis.failedPaymentsAmount)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="glass-card p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
+                    AOV & Refunds
+                  </span>
+                  <div className="w-9 h-9 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                </div>
+                <div>
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
+                    {formatGbp(kpis.averageOrderValue)}
+                  </div>
+                  <p className="text-[11px] text-nexa-text-secondary mt-1">
+                    Discounts {formatGbp(kpis.totalDiscounts)} · Canc/Ref{' '}
+                    {formatGbp(kpis.cancelledRefundedAmount)} ({kpis.cancelledRefundedCount})
+                  </p>
+                </div>
+              </div>
+
+              <div className="glass-card p-5 flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
+                    CSAT & Corporate Leads
                   </span>
                   <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-400">
                     <Star className="w-4 h-4" />
                   </div>
                 </div>
                 <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
+                  <div className="font-display font-extrabold text-2xl text-nexa-text">
                     {kpis.averageRating !== null ? `${kpis.averageRating.toFixed(2)} ★` : '—'}
                   </div>
                   <p className="text-[11px] text-nexa-text-secondary mt-1">
-                    {kpis.totalReviews} review(s) · {data.customers.repeatCustomers} repeat /{' '}
-                    {data.customers.newCustomers} new customers
-                  </p>
-                </div>
-              </div>
-
-              <div className="glass-card p-5 flex flex-col justify-between">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] font-bold uppercase tracking-widest text-nexa-text-secondary">
-                    Corporate Fleet Leads
-                  </span>
-                  <div className="w-9 h-9 rounded-xl bg-cyan-500/15 flex items-center justify-center text-cyan-400">
-                    <Building2 className="w-4 h-4" />
-                  </div>
-                </div>
-                <div>
-                  <div className="font-display font-extrabold text-3xl text-nexa-text">
-                    {data.corporate.totalEnquiries}
-                  </div>
-                  <p className="text-[11px] text-nexa-text-secondary mt-1">
-                    {data.corporate.newEnquiries} new · {data.corporate.invoicedEnquiries} invoiced ·{' '}
-                    {data.corporate.totalFleetVehiclesRequested} fleet vehicles
+                    {kpis.totalReviews} review(s) · {data.corporate.totalEnquiries} corp leads (
+                    {data.corporate.totalFleetVehiclesRequested} vehicles)
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* CHARTS ROW */}
+            {/* PENDING WASHES SCHEDULE TRACKER (FROM OPS DASHBOARD) */}
+            <div className="glass-card p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-nexa-mint" />
+                  <h2 className="font-display font-bold text-base text-nexa-text">
+                    Pending Washes Schedule
+                  </h2>
+                </div>
+                <span className="text-[11px] text-nexa-text-secondary">
+                  Confirmed paid washes awaiting completion (week/month/year cumulative from today) ·{' '}
+                  <strong className="text-amber-300">{pendingSchedule.unpaidPendingCount}</strong> unpaid
+                  booking(s) awaiting checkout
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                <div
+                  className={`p-3.5 rounded-xl border ${
+                    pendingSchedule.overdueCount > 0
+                      ? 'bg-rose-500/10 border-rose-500/30'
+                      : 'bg-nexa-bg-deep/40 border-nexa-border-subtle'
+                  }`}
+                >
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Overdue
+                  </span>
+                  <span
+                    className={`font-display font-extrabold text-2xl ${
+                      pendingSchedule.overdueCount > 0 ? 'text-rose-300' : 'text-nexa-text'
+                    }`}
+                  >
+                    {pendingSchedule.overdueCount}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-mint/25">
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Due Today
+                  </span>
+                  <span className="font-display font-extrabold text-2xl text-nexa-mint">
+                    {pendingSchedule.dueTodayCount}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle">
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Due This Week
+                  </span>
+                  <span className="font-display font-extrabold text-2xl text-nexa-text">
+                    {pendingSchedule.dueThisWeekCount}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle">
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Due This Month
+                  </span>
+                  <span className="font-display font-extrabold text-2xl text-nexa-text">
+                    {pendingSchedule.dueThisMonthCount}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle">
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Due This Year
+                  </span>
+                  <span className="font-display font-extrabold text-2xl text-nexa-text">
+                    {pendingSchedule.dueThisYearCount}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-blue-500/25">
+                  <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                    Total Paid Pending
+                  </span>
+                  <span className="font-display font-extrabold text-2xl text-blue-300">
+                    {pendingSchedule.totalPendingWashes}
+                  </span>
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-xl bg-nexa-bg-deep/50 border border-nexa-border-subtle text-xs text-nexa-text-secondary">
+                {pendingSchedule.dueTodayList.length === 0 ? (
+                  <span>No paid washes booked for today.</span>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-nexa-mint">Due today:</span>
+                    {pendingSchedule.dueTodayList.map((item) => (
+                      <span
+                        key={item.bookingId}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-nexa-bg-elevated/70 border border-nexa-border-subtle text-nexa-text"
+                      >
+                        <span className="font-semibold">{item.customerName}</span>
+                        <span className="text-nexa-text-secondary">
+                          ({item.vehicleCategory} ·{' '}
+                          {new Date(item.bookingTime).toLocaleTimeString('en-GB', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                          )
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* CHARTS ROW: TREND + BOOKING OUTCOMES */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* REVENUE & BOOKING TREND */}
+              {/* REVENUE & WASH MIX TREND */}
               <div className="glass-card p-6 lg:col-span-2 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display font-bold text-lg text-nexa-text">
-                      Revenue & Volume Trend
+                      Revenue & Wash Volume Trend
                     </h2>
                     <p className="text-xs text-nexa-text-secondary">
-                      Confirmed paid revenue (£) and booking count grouped by {groupBy}
+                      Grouped by {groupBy} ({dateField === 'createdOn' ? 'Booked Date' : 'Service Date'})
                     </p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-nexa-bg-deep/60 p-1 rounded-xl border border-nexa-border-subtle self-start">
+                    <button
+                      type="button"
+                      onClick={() => setTrendMode('revenue')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        trendMode === 'revenue'
+                          ? 'bg-nexa-mint text-nexa-text-dark'
+                          : 'text-nexa-text-secondary hover:text-nexa-text'
+                      }`}
+                    >
+                      Revenue (£)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrendMode('washes')}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        trendMode === 'washes'
+                          ? 'bg-nexa-mint text-nexa-text-dark'
+                          : 'text-nexa-text-secondary hover:text-nexa-text'
+                      }`}
+                    >
+                      Promo / Repeat Mix
+                    </button>
                   </div>
                 </div>
 
@@ -967,116 +1275,40 @@ export default function AdminReportingPage() {
                 ) : (
                   <div className="h-72 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={data.timeseries} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-                        <defs>
-                          <linearGradient id="nexaRevenueFill" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#66ffd1" stopOpacity={0.45} />
-                            <stop offset="95%" stopColor="#66ffd1" stopOpacity={0.02} />
-                          </linearGradient>
-                          <linearGradient id="nexaFeeFill" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
-                            <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.02} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                        <XAxis
-                          dataKey="label"
-                          stroke="#94a3b8"
-                          tick={{ fill: '#94a3b8', fontSize: 11 }}
-                        />
-                        <YAxis
-                          yAxisId="left"
-                          stroke="#94a3b8"
-                          tick={{ fill: '#94a3b8', fontSize: 11 }}
-                          tickFormatter={(v) => `£${v}`}
-                        />
-                        <YAxis
-                          yAxisId="right"
-                          orientation="right"
-                          stroke="#94a3b8"
-                          tick={{ fill: '#94a3b8', fontSize: 11 }}
-                          allowDecimals={false}
-                        />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#112236',
-                            border: '1px solid rgba(102,255,209,0.25)',
-                            borderRadius: '12px',
-                            color: '#f1f5f9',
-                            fontSize: '12px',
-                          }}
-                        />
-                        <Legend wrapperStyle={{ fontSize: '12px' }} />
-                        <Area
-                          yAxisId="left"
-                          type="monotone"
-                          dataKey="revenue"
-                          name="Revenue (£)"
-                          stroke="#66ffd1"
-                          strokeWidth={2}
-                          fill="url(#nexaRevenueFill)"
-                        />
-                        <Area
-                          yAxisId="left"
-                          type="monotone"
-                          dataKey="platformFees"
-                          name="Platform Fee (£)"
-                          stroke="#38bdf8"
-                          strokeWidth={1.5}
-                          fill="url(#nexaFeeFill)"
-                        />
-                        <Bar
-                          yAxisId="right"
-                          dataKey="bookingsCount"
-                          name="Bookings"
-                          fill="#a78bfa"
-                          radius={[4, 4, 0, 0]}
-                          barSize={14}
-                          opacity={0.75}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                )}
-              </div>
-
-              {/* SERVICE TIER REVENUE PIE */}
-              <div className="glass-card p-6 space-y-4">
-                <div>
-                  <h2 className="font-display font-bold text-lg text-nexa-text">
-                    Service Tier Mix
-                  </h2>
-                  <p className="text-xs text-nexa-text-secondary">
-                    Share of bookings & revenue by valet package
-                  </p>
-                </div>
-
-                {data.byServiceType.length === 0 ? (
-                  <div className="h-72 flex items-center justify-center text-xs text-nexa-text-secondary">
-                    No service tier data in this range.
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="h-48 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={data.byServiceType}
-                            dataKey="count"
-                            nameKey="label"
-                            cx="50%"
-                            cy="50%"
-                            innerRadius={45}
-                            outerRadius={76}
-                            paddingAngle={3}
-                          >
-                            {data.byServiceType.map((entry, idx) => (
-                              <Cell
-                                key={entry.key}
-                                fill={CHART_COLORS[idx % CHART_COLORS.length]}
-                              />
-                            ))}
-                          </Pie>
+                      {trendMode === 'revenue' ? (
+                        <AreaChart
+                          data={data.timeseries}
+                          margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient id="nexaRevenueFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#66ffd1" stopOpacity={0.45} />
+                              <stop offset="95%" stopColor="#66ffd1" stopOpacity={0.02} />
+                            </linearGradient>
+                            <linearGradient id="nexaFeeFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
+                              <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                          <XAxis
+                            dataKey="label"
+                            stroke="#94a3b8"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                          />
+                          <YAxis
+                            yAxisId="left"
+                            stroke="#94a3b8"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            tickFormatter={(v) => `£${v}`}
+                          />
+                          <YAxis
+                            yAxisId="right"
+                            orientation="right"
+                            stroke="#94a3b8"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            allowDecimals={false}
+                          />
                           <Tooltip
                             contentStyle={{
                               backgroundColor: '#112236',
@@ -1086,31 +1318,127 @@ export default function AdminReportingPage() {
                               fontSize: '12px',
                             }}
                           />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                    <div className="space-y-2">
-                      {data.byServiceType.map((item, idx) => (
-                        <div
-                          key={item.key}
-                          className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-nexa-bg-deep/40"
+                          <Legend wrapperStyle={{ fontSize: '12px' }} />
+                          <Area
+                            yAxisId="left"
+                            type="monotone"
+                            dataKey="revenue"
+                            name="Revenue (£)"
+                            stroke="#66ffd1"
+                            strokeWidth={2}
+                            fill="url(#nexaRevenueFill)"
+                          />
+                          <Area
+                            yAxisId="left"
+                            type="monotone"
+                            dataKey="platformFees"
+                            name="Platform Fee (£)"
+                            stroke="#38bdf8"
+                            strokeWidth={1.5}
+                            fill="url(#nexaFeeFill)"
+                          />
+                          <Bar
+                            yAxisId="right"
+                            dataKey="bookingsCount"
+                            name="Total Bookings"
+                            fill="#a78bfa"
+                            radius={[4, 4, 0, 0]}
+                            barSize={14}
+                            opacity={0.75}
+                          />
+                        </AreaChart>
+                      ) : (
+                        <BarChart
+                          data={data.timeseries}
+                          margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: CHART_COLORS[idx % CHART_COLORS.length] }}
-                            />
-                            <span className="truncate text-nexa-text font-medium">{item.label}</span>
-                          </div>
-                          <div className="shrink-0 text-right font-mono text-nexa-text-secondary">
-                            <span className="text-nexa-text font-semibold">{item.count}</span> (
-                            {item.percentage.toFixed(0)}%) · {formatGbp(item.revenue)}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                          <XAxis
+                            dataKey="label"
+                            stroke="#94a3b8"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                          />
+                          <YAxis
+                            stroke="#94a3b8"
+                            tick={{ fill: '#94a3b8', fontSize: 11 }}
+                            allowDecimals={false}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: '#112236',
+                              border: '1px solid rgba(102,255,209,0.25)',
+                              borderRadius: '12px',
+                              color: '#f1f5f9',
+                              fontSize: '12px',
+                            }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: '12px' }} />
+                          <Bar
+                            dataKey="promoWashes"
+                            name="Promo Washes (Paid)"
+                            stackId="a"
+                            fill="#fbbf24"
+                            radius={[0, 0, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="nonPromoWashes"
+                            name="Non-Promo Washes (Paid)"
+                            stackId="a"
+                            fill="#66ffd1"
+                            radius={[4, 4, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="repeatWashes"
+                            name="Repeat Washes"
+                            fill="#38bdf8"
+                            radius={[4, 4, 0, 0]}
+                          />
+                        </BarChart>
+                      )}
+                    </ResponsiveContainer>
                   </div>
                 )}
+              </div>
+
+              {/* BOOKING OUTCOMES TABLE (OPS DASHBOARD R29-R35) */}
+              <div className="glass-card p-6 space-y-4">
+                <div>
+                  <h2 className="font-display font-bold text-lg text-nexa-text">
+                    Booking Outcomes
+                  </h2>
+                  <p className="text-xs text-nexa-text-secondary">
+                    Paid promo, paid non-promo, cancelled/refunded, unpaid & failed
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {data.bookingOutcomes.map((outcome, idx) => (
+                    <div
+                      key={outcome.key}
+                      className="p-3 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-nexa-text">{outcome.label}</span>
+                        <span className="font-mono text-nexa-mint font-bold">
+                          {formatGbp(outcome.value)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-nexa-text-secondary">
+                        <span>{outcome.count} booking(s)</span>
+                        <span className="font-mono">{outcome.percentage.toFixed(1)}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-nexa-bg-elevated overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${Math.min(100, outcome.percentage)}%`,
+                            backgroundColor: CHART_COLORS[idx % CHART_COLORS.length],
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1126,6 +1454,11 @@ export default function AdminReportingPage() {
                         icon: Calendar,
                       },
                       {
+                        key: 'vehicles_promo',
+                        label: 'Vehicle Categories & Promo',
+                        icon: Car,
+                      },
+                      {
                         key: 'vendors',
                         label: `Vendor Leaderboard (${data.vendorPerformance.length})`,
                         icon: Store,
@@ -1137,7 +1470,7 @@ export default function AdminReportingPage() {
                       },
                       {
                         key: 'mix',
-                        label: 'Status & Vehicle Mix',
+                        label: 'Status, Payment & Segments',
                         icon: Percent,
                       },
                     ] as const
@@ -1164,7 +1497,7 @@ export default function AdminReportingPage() {
               </div>
 
               <div className="p-6">
-                {/* TAB 1: BOOKING RECORDS (CSV PREVIEW) */}
+                {/* TAB 1: BOOKING RECORDS (EXPORT PREVIEW) */}
                 {activeTab === 'bookings' && (
                   <div className="space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1191,8 +1524,8 @@ export default function AdminReportingPage() {
                             <th className="py-3 px-3 font-bold">Ref</th>
                             <th className="py-3 px-3 font-bold">Service Date</th>
                             <th className="py-3 px-3 font-bold">Customer</th>
-                            <th className="py-3 px-3 font-bold">Vehicle</th>
-                            <th className="py-3 px-3 font-bold">Tier</th>
+                            <th className="py-3 px-3 font-bold">Vehicle & Category</th>
+                            <th className="py-3 px-3 font-bold">Tier / Promo</th>
                             <th className="py-3 px-3 font-bold">Postcode</th>
                             <th className="py-3 px-3 font-bold">Detailer</th>
                             <th className="py-3 px-3 font-bold">Status</th>
@@ -1219,11 +1552,27 @@ export default function AdminReportingPage() {
                                   })}
                                 </td>
                                 <td className="py-3 px-3">
-                                  <div className="font-semibold text-nexa-text truncate max-w-[150px]">
-                                    {row.customerName}
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-semibold text-nexa-text truncate max-w-[130px]">
+                                      {row.customerName}
+                                    </span>
+                                    <span
+                                      className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase ${
+                                        row.repeatStatus === 'Repeat'
+                                          ? 'bg-cyan-500/15 text-cyan-300'
+                                          : 'bg-slate-500/20 text-slate-300'
+                                      }`}
+                                    >
+                                      {row.repeatStatus}
+                                    </span>
+                                    {row.customerSegment === 'Corporate' && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase bg-purple-500/15 text-purple-300">
+                                        Corp
+                                      </span>
+                                    )}
                                   </div>
                                   {row.customerEmail && (
-                                    <div className="text-[10px] text-nexa-text-secondary truncate max-w-[150px]">
+                                    <div className="text-[10px] text-nexa-text-secondary truncate max-w-[170px]">
                                       {row.customerEmail}
                                     </div>
                                   )}
@@ -1232,12 +1581,19 @@ export default function AdminReportingPage() {
                                   <div className="text-nexa-text truncate max-w-[160px]">
                                     {row.vehicleSummary}
                                   </div>
-                                  <div className="text-[10px] text-nexa-text-secondary capitalize">
-                                    {row.vehicleType}
+                                  <div className="text-[10px] text-nexa-text-secondary">
+                                    {row.vehicleCategory}
                                   </div>
                                 </td>
                                 <td className="py-3 px-3 capitalize text-nexa-text">
-                                  {row.serviceType}
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{row.serviceType}</span>
+                                    {row.isPromo && (
+                                      <span className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase bg-amber-500/15 text-amber-300">
+                                        Promo
+                                      </span>
+                                    )}
+                                  </div>
                                   {row.addonsCount > 0 && (
                                     <span className="block text-[10px] text-nexa-text-secondary">
                                       +{row.addonsCount} add-on{row.addonsCount > 1 ? 's' : ''}
@@ -1326,7 +1682,161 @@ export default function AdminReportingPage() {
                   </div>
                 )}
 
-                {/* TAB 2: VENDOR LEADERBOARD */}
+                {/* TAB 2: VEHICLE CATEGORIES & PROMO BREAKDOWN */}
+                {activeTab === 'vehicles_promo' && (
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="lg:col-span-2 space-y-3">
+                      <h3 className="font-display font-bold text-sm text-nexa-text flex items-center gap-2">
+                        <Car className="w-4 h-4 text-nexa-mint" />
+                        Washes by Vehicle Category
+                      </h3>
+                      <div className="overflow-x-auto rounded-xl border border-nexa-border-subtle">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-nexa-bg-deep/70 text-nexa-text-secondary uppercase tracking-wider text-[10px]">
+                              <th className="py-3 px-4 font-bold">Vehicle Category</th>
+                              <th className="py-3 px-4 font-bold text-right">Promo</th>
+                              <th className="py-3 px-4 font-bold text-right">Non-Promo</th>
+                              <th className="py-3 px-4 font-bold text-right">Total</th>
+                              <th className="py-3 px-4 font-bold text-right">Fulfilled</th>
+                              <th className="py-3 px-4 font-bold text-right">Pending</th>
+                              <th className="py-3 px-4 font-bold text-right">Share %</th>
+                              <th className="py-3 px-4 font-bold text-right">Revenue</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-nexa-border-subtle/50">
+                            {data.washesByVehicleCategory.map((vc) => (
+                              <tr key={vc.key} className="hover:bg-nexa-bg-elevated/30">
+                                <td className="py-3 px-4 font-semibold text-nexa-text">{vc.label}</td>
+                                <td className="py-3 px-4 text-right font-mono text-amber-300">
+                                  {vc.promoCount}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono text-nexa-text">
+                                  {vc.nonPromoCount}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono font-bold text-nexa-text">
+                                  {vc.totalCount}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono text-nexa-mint">
+                                  {vc.fulfilledCount}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono text-blue-300">
+                                  {vc.pendingCount}
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono text-nexa-text-secondary">
+                                  {vc.percentage.toFixed(1)}%
+                                </td>
+                                <td className="py-3 px-4 text-right font-mono font-semibold text-nexa-text">
+                                  {formatGbp(vc.revenue)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="pt-3 space-y-3">
+                        <h3 className="font-display font-bold text-sm text-nexa-text flex items-center gap-2">
+                          <Tag className="w-4 h-4 text-amber-400" />
+                          Promo Bookings Lifecycle
+                        </h3>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {data.promoStatusBreakdown.map((ps) => (
+                            <div
+                              key={ps.key}
+                              className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle space-y-1"
+                            >
+                              <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
+                                {ps.label}
+                              </span>
+                              <span className="block font-display font-extrabold text-xl text-nexa-text">
+                                {ps.count}
+                              </span>
+                              <span className="block text-[11px] text-nexa-text-secondary">
+                                {ps.washesPending > 0
+                                  ? `${ps.washesPending} pending · `
+                                  : ''}
+                                {formatGbp(ps.revenue)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <h3 className="font-display font-bold text-sm text-nexa-text">
+                        Service Tier Mix
+                      </h3>
+                      {data.byServiceType.length === 0 ? (
+                        <p className="text-xs text-nexa-text-secondary py-8 text-center">
+                          No service tier data in this range.
+                        </p>
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="h-48 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <PieChart>
+                                <Pie
+                                  data={data.byServiceType}
+                                  dataKey="count"
+                                  nameKey="label"
+                                  cx="50%"
+                                  cy="50%"
+                                  innerRadius={45}
+                                  outerRadius={76}
+                                  paddingAngle={3}
+                                >
+                                  {data.byServiceType.map((entry, idx) => (
+                                    <Cell
+                                      key={entry.key}
+                                      fill={CHART_COLORS[idx % CHART_COLORS.length]}
+                                    />
+                                  ))}
+                                </Pie>
+                                <Tooltip
+                                  contentStyle={{
+                                    backgroundColor: '#112236',
+                                    border: '1px solid rgba(102,255,209,0.25)',
+                                    borderRadius: '12px',
+                                    color: '#f1f5f9',
+                                    fontSize: '12px',
+                                  }}
+                                />
+                              </PieChart>
+                            </ResponsiveContainer>
+                          </div>
+                          <div className="space-y-2">
+                            {data.byServiceType.map((item, idx) => (
+                              <div
+                                key={item.key}
+                                className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-nexa-bg-deep/40"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{
+                                      backgroundColor: CHART_COLORS[idx % CHART_COLORS.length],
+                                    }}
+                                  />
+                                  <span className="truncate text-nexa-text font-medium">
+                                    {item.label}
+                                  </span>
+                                </div>
+                                <div className="shrink-0 text-right font-mono text-nexa-text-secondary">
+                                  <span className="text-nexa-text font-semibold">{item.count}</span> (
+                                  {item.percentage.toFixed(0)}%) · {formatGbp(item.revenue)}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: VENDOR LEADERBOARD */}
                 {activeTab === 'vendors' && (
                   <div className="overflow-x-auto rounded-xl border border-nexa-border-subtle">
                     <table className="w-full text-left border-collapse text-xs">
@@ -1413,7 +1923,7 @@ export default function AdminReportingPage() {
                   </div>
                 )}
 
-                {/* TAB 3: ADD-ONS & POSTCODES */}
+                {/* TAB 4: ADD-ONS & POSTCODES */}
                 {activeTab === 'addons_geo' && (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <div className="space-y-3">
@@ -1496,7 +2006,7 @@ export default function AdminReportingPage() {
                   </div>
                 )}
 
-                {/* TAB 4: STATUS, PAYMENT & VEHICLE MIX */}
+                {/* TAB 5: STATUS, PAYMENT & CUSTOMER SEGMENTS */}
                 {activeTab === 'mix' && (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     <BreakdownCard
@@ -1510,9 +2020,9 @@ export default function AdminReportingPage() {
                       items={data.byPaymentStatus}
                     />
                     <BreakdownCard
-                      title="Vehicle Categories"
-                      icon={<BarChart3 className="w-4 h-4 text-purple-400" />}
-                      items={data.byVehicleCategory}
+                      title="Customer Segments"
+                      icon={<Building2 className="w-4 h-4 text-purple-400" />}
+                      items={data.customerSegments}
                     />
                   </div>
                 )}

@@ -6,6 +6,7 @@ import { AuditTrailService } from '../../common/audit/audit-trail.service';
 import {
   Booking,
   CorporateFleetEnquiry,
+  PromotionRedemption,
   VendorProfile,
 } from '../../database/entities';
 import { VendorApprovalStatus } from '../../database/entities/vendor-profile.entity';
@@ -16,7 +17,7 @@ describe('ReportingService', () => {
   let mockBookings: Partial<Booking>[];
   let mockVendors: Partial<VendorProfile>[];
   let mockCorporate: Partial<CorporateFleetEnquiry>[];
-  let mockCustomerCounts: Array<{ userId: string; cnt: string }>;
+  let mockCustomerHistory: Array<{ bookingId: string; userId: string }>;
   let mockAuditTrail: { record: jest.Mock };
   let bookingQb: Record<string, jest.Mock>;
 
@@ -53,7 +54,7 @@ describe('ReportingService', () => {
           make: 'Audi',
           model: 'A4',
           registrationNumber: 'AB21 XYZ',
-          vehicleType: 'medium',
+          vehicleType: 'sedan',
         } as any,
         vendor: {
           userId: 'vend-1',
@@ -159,7 +160,7 @@ describe('ReportingService', () => {
           make: 'Audi',
           model: 'A4',
           registrationNumber: 'AB21 XYZ',
-          vehicleType: 'medium',
+          vehicleType: 'sedan',
         } as any,
         vendor: null,
         payment: null,
@@ -186,20 +187,22 @@ describe('ReportingService', () => {
       {
         enquiryId: 'corp-1',
         companyName: 'North Sea Logistics',
+        businessEmail: 'bob@example.com',
         fleetSize: 18,
         status: 'new',
       },
       {
         enquiryId: 'corp-2',
         companyName: 'Granite Motors',
+        businessEmail: 'fleet@granitemotors.co.uk',
         fleetSize: 12,
         status: 'invoiced',
       },
     ];
 
-    mockCustomerCounts = [
-      { userId: 'cust-1', cnt: '2' },
-      { userId: 'cust-2', cnt: '1' },
+    mockCustomerHistory = [
+      { bookingId: 'b-1', userId: 'cust-1' },
+      { bookingId: 'b-3', userId: 'cust-1' },
     ];
 
     bookingQb = {
@@ -212,12 +215,19 @@ describe('ReportingService', () => {
       orderBy: jest.fn().mockReturnThis(),
       addOrderBy: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockImplementation(async () => mockBookings),
-      getRawMany: jest.fn().mockImplementation(async () => mockCustomerCounts),
+      getRawMany: jest.fn().mockImplementation(async () => mockCustomerHistory),
     };
 
     const corporateQb = {
       andWhere: jest.fn().mockReturnThis(),
       getMany: jest.fn().mockImplementation(async () => mockCorporate),
+    };
+
+    const redemptionQb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([]),
     };
 
     mockAuditTrail = {
@@ -242,7 +252,14 @@ describe('ReportingService', () => {
         {
           provide: getRepositoryToken(CorporateFleetEnquiry),
           useValue: {
+            find: jest.fn().mockImplementation(async () => mockCorporate),
             createQueryBuilder: jest.fn(() => corporateQb),
+          },
+        },
+        {
+          provide: getRepositoryToken(PromotionRedemption),
+          useValue: {
+            createQueryBuilder: jest.fn(() => redemptionQb),
           },
         },
         {
@@ -262,8 +279,21 @@ describe('ReportingService', () => {
       totalBookings: 3,
       confirmedPaidBookings: 1,
       completedBookings: 1,
+      totalWashesFulfilled: 1,
+      promoWashesFulfilled: 1,
+      nonPromoWashesFulfilled: 0,
+      promoBookingsCount: 1,
+      promoWashesPending: 0,
+      promoFreeWashes: 0,
+      promoRevenue: 70,
+      nonPromoRevenue: 0,
       cancelledBookings: 1,
+      cancelledRefundedCount: 1,
+      cancelledRefundedAmount: 120,
       unpaidBookings: 1,
+      unpaidBookingsAmount: 45,
+      failedPayments: 0,
+      failedPaymentsAmount: 0,
       refundedBookings: 1,
       grossRevenue: 190,
       netRevenue: 70,
@@ -274,15 +304,99 @@ describe('ReportingService', () => {
       averageOrderValue: 70,
       completionRate: 33.33,
       cancellationRate: 33.33,
+      returningCustomersCount: 1,
+      repeatWashesCount: 1,
+      newCustomerWashesCount: 1,
       averageRating: 5,
       totalReviews: 1,
     });
+
+    expect(result.bookingOutcomes).toEqual([
+      {
+        key: 'promo_paid',
+        label: 'Promo Bookings (Paid)',
+        count: 1,
+        value: 70,
+        percentage: 33.33,
+      },
+      {
+        key: 'non_promo_paid',
+        label: 'Non-Promo Bookings (Paid)',
+        count: 0,
+        value: 0,
+        percentage: 0,
+      },
+      {
+        key: 'cancelled_refunded',
+        label: 'Cancelled / Refunded',
+        count: 1,
+        value: 120,
+        percentage: 33.33,
+      },
+      {
+        key: 'unpaid',
+        label: 'Unpaid Bookings',
+        count: 1,
+        value: 45,
+        percentage: 33.33,
+      },
+      {
+        key: 'failed',
+        label: 'Failed Payments',
+        count: 0,
+        value: 0,
+        percentage: 0,
+      },
+    ]);
+
+    expect(result.washesByVehicleCategory).toEqual([
+      {
+        key: 'small_car',
+        label: 'Small Car',
+        promoCount: 0,
+        nonPromoCount: 0,
+        totalCount: 0,
+        fulfilledCount: 0,
+        pendingCount: 0,
+        revenue: 0,
+        percentage: 0,
+      },
+      {
+        key: 'family_car',
+        label: 'Family Car',
+        promoCount: 1,
+        nonPromoCount: 1,
+        totalCount: 2,
+        fulfilledCount: 1,
+        pendingCount: 0,
+        revenue: 70,
+        percentage: 66.67,
+      },
+      {
+        key: 'large_suv_van',
+        label: 'Large SUV / Van',
+        promoCount: 0,
+        nonPromoCount: 1,
+        totalCount: 1,
+        fulfilledCount: 0,
+        pendingCount: 0,
+        revenue: 0,
+        percentage: 33.33,
+      },
+    ]);
+
+    expect(result.pendingSchedule.unpaidPendingCount).toBe(1);
+    expect(result.bookings.items[0].isPromo).toBe(true);
+    expect(result.bookings.items[0].repeatStatus).toBe('New');
+    expect(result.bookings.items[1].customerSegment).toBe('Corporate');
+    expect(result.bookings.items[2].repeatStatus).toBe('Repeat');
 
     expect(result.timeseries).toHaveLength(3);
     expect(result.timeseries[0]).toMatchObject({
       period: '2026-11-10',
       bookingsCount: 1,
       paidCount: 1,
+      promoWashes: 1,
       revenue: 70,
     });
 
@@ -327,10 +441,30 @@ describe('ReportingService', () => {
       totalCustomersInPeriod: 2,
       repeatCustomers: 1,
       newCustomers: 1,
+      repeatWashes: 1,
+      newCustomerWashes: 1,
     });
 
     expect(result.bookings.total).toBe(3);
     expect(result.bookings.items[0].bookingReference).toBe('NX-001');
+  });
+
+  it('supports vehicleCategory, promoFilter, and customerType filters', async () => {
+    const promoOnly = await service.getAnalytics({ promoFilter: 'promo' });
+    expect(promoOnly.bookings.total).toBe(1);
+    expect(promoOnly.bookings.items[0].bookingReference).toBe('NX-001');
+
+    const corporateOnly = await service.getAnalytics({
+      customerType: 'corporate',
+    });
+    expect(corporateOnly.bookings.total).toBe(1);
+    expect(corporateOnly.bookings.items[0].bookingReference).toBe('NX-002');
+
+    const largeSuvOnly = await service.getAnalytics({
+      vehicleCategory: 'large_suv_van',
+    });
+    expect(largeSuvOnly.bookings.total).toBe(1);
+    expect(largeSuvOnly.bookings.items[0].bookingReference).toBe('NX-002');
   });
 
   it('paginates booking rows cleanly', async () => {

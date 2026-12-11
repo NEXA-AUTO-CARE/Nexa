@@ -83,15 +83,29 @@ const BOOKING_COLUMN_MAP: Record<
   status: { label: 'Booking Status', getValue: (r) => r.status },
   paymentStatus: { label: 'Payment Status', getValue: (r) => r.paymentStatus },
   serviceType: { label: 'Service Tier', getValue: (r) => r.serviceType },
-  vehicleType: { label: 'Vehicle Category', getValue: (r) => r.vehicleType },
+  vehicleCategory: {
+    label: 'Vehicle Category',
+    getValue: (r) => r.vehicleCategory,
+  },
+  vehicleType: { label: 'Raw Vehicle Type', getValue: (r) => r.vehicleType },
   vehicleSummary: { label: 'Vehicle', getValue: (r) => r.vehicleSummary },
   registrationNumber: {
     label: 'Registration',
     getValue: (r) => r.registrationNumber,
   },
   customerName: { label: 'Customer Name', getValue: (r) => r.customerName },
+  customerSegment: {
+    label: 'Customer Type',
+    getValue: (r) => r.customerSegment,
+  },
+  repeatStatus: { label: 'New / Repeat', getValue: (r) => r.repeatStatus },
   customerEmail: { label: 'Customer Email', getValue: (r) => r.customerEmail },
   customerPhone: { label: 'Customer Phone', getValue: (r) => r.customerPhone },
+  isPromo: {
+    label: 'Promo Booking',
+    getValue: (r) => (r.isPromo ? 'Yes' : 'No'),
+  },
+  promotionTitle: { label: 'Promotion', getValue: (r) => r.promotionTitle },
   vendorName: { label: 'Detailer / Vendor', getValue: (r) => r.vendorName },
   vendorCompany: { label: 'Vendor Company', getValue: (r) => r.vendorCompany },
   serviceAddress: {
@@ -108,7 +122,6 @@ const BOOKING_COLUMN_MAP: Record<
     getValue: (r) => r.originalPrice,
   },
   discountAmount: { label: 'Discount (£)', getValue: (r) => r.discountAmount },
-  promotionTitle: { label: 'Promotion', getValue: (r) => r.promotionTitle },
   finalPrice: { label: 'Final Price (£)', getValue: (r) => r.finalPrice },
   platformFee: { label: 'Platform Fee (£)', getValue: (r) => r.platformFee },
   vendorPayout: { label: 'Vendor Payout (£)', getValue: (r) => r.vendorPayout },

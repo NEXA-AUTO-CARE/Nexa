@@ -4,18 +4,26 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   BookingStatus,
   BUSINESS_TIME_ZONE,
+  normalizeVehicleCategoryKey,
   PaymentStatus,
   type AddonAnalyticsRow,
+  type BookingOutcomeRow,
   type BookingReportRow,
   type BreakdownItem,
   type CorporateSummary,
   type CustomerSummary,
+  type DueTodayWashItem,
+  type PendingWashesSchedule,
   type PostcodeAnalyticsRow,
+  type PromoStatusRow,
+  type ReportCustomerTypeFilter,
   type ReportDateField,
   type ReportGroupBy,
   type ReportingAnalyticsResponse,
   type ReportingKpiSummary,
+  type ReportPromoFilter,
   type RevenueTimeseriesPoint,
+  type VehicleCategoryWashBreakdown,
   type VendorPerformanceRow,
 } from '@nexa/shared';
 import { Repository, SelectQueryBuilder } from 'typeorm';
@@ -23,6 +31,7 @@ import { AuditTrailService } from '../../common/audit/audit-trail.service';
 import {
   Booking,
   CorporateFleetEnquiry,
+  PromotionRedemption,
   User,
   VendorProfile,
 } from '../../database/entities';
@@ -63,6 +72,12 @@ const SERVICE_TYPE_LABELS: Record<string, string> = {
   premium: 'Signature Detail (Premium)',
 };
 
+const VEHICLE_CATEGORY_LABELS: Record<string, string> = {
+  small_car: 'Small Car',
+  family_car: 'Family Car',
+  large_suv_van: 'Large SUV / Van',
+};
+
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
@@ -98,6 +113,34 @@ function toBusinessDayKey(date: Date): string {
     month: '2-digit',
     day: '2-digit',
   }).format(date);
+}
+
+function getBusinessPeriodBounds(now: Date = new Date()): {
+  todayKey: string;
+  weekEndKey: string;
+  monthEndKey: string;
+  yearEndKey: string;
+} {
+  const todayKey = toBusinessDayKey(now);
+  const [yStr, mStr, dStr] = todayKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+
+  const utcToday = new Date(Date.UTC(year, month - 1, day));
+  const dow = utcToday.getUTCDay(); // 0=Sun..6=Sat
+  const daysUntilSunday = dow === 0 ? 0 : 7 - dow;
+  const sunday = new Date(utcToday);
+  sunday.setUTCDate(utcToday.getUTCDate() + daysUntilSunday);
+
+  const monthEnd = new Date(Date.UTC(year, month, 0));
+
+  return {
+    todayKey,
+    weekEndKey: sunday.toISOString().slice(0, 10),
+    monthEndKey: monthEnd.toISOString().slice(0, 10),
+    yearEndKey: `${yStr}-12-31`,
+  };
 }
 
 function getBucketForDate(
@@ -143,6 +186,26 @@ function getBucketForDate(
   return { period: dayKey, label };
 }
 
+function getVehicleCategoryDisplay(vehicleType: string | null | undefined): {
+  key: string;
+  label: string;
+} {
+  if (!vehicleType) {
+    return { key: 'unknown', label: 'Unknown' };
+  }
+  const key = normalizeVehicleCategoryKey(vehicleType);
+  return {
+    key,
+    label: VEHICLE_CATEGORY_LABELS[key] ?? key,
+  };
+}
+
+interface BookingEnrichmentContext {
+  freeBookingIds: Set<string>;
+  corporateEmails: Set<string>;
+  firstNonCancelledByUser: Map<string, string>;
+}
+
 @Injectable()
 export class ReportingService {
   private readonly logger = new Logger(ReportingService.name);
@@ -154,6 +217,8 @@ export class ReportingService {
     private readonly vendorRepo: Repository<VendorProfile>,
     @InjectRepository(CorporateFleetEnquiry)
     private readonly corporateRepo: Repository<CorporateFleetEnquiry>,
+    @InjectRepository(PromotionRedemption)
+    private readonly redemptionRepo: Repository<PromotionRedemption>,
     private readonly auditTrail: AuditTrailService,
   ) {}
 
@@ -260,7 +325,121 @@ export class ReportingService {
     return qb;
   }
 
-  private toBookingReportRow(booking: Booking): BookingReportRow {
+  private isPromoBooking(b: Booking, freeBookingIds: Set<string>): boolean {
+    return Boolean(
+      b.promotionId ||
+      parseMoney(b.discountAmount) > 0 ||
+      freeBookingIds.has(b.bookingId),
+    );
+  }
+
+  private getCustomerSegment(
+    b: Booking,
+    corporateEmails: Set<string>,
+  ): 'Individual' | 'Corporate' {
+    const email = b.customer?.email?.trim().toLowerCase();
+    return email && corporateEmails.has(email) ? 'Corporate' : 'Individual';
+  }
+
+  private isRepeatBooking(
+    b: Booking,
+    firstNonCancelledByUser: Map<string, string>,
+  ): boolean {
+    const firstId = firstNonCancelledByUser.get(b.userId);
+    if (!firstId) return false;
+    return firstId !== b.bookingId;
+  }
+
+  private applyDerivedFilters(
+    bookings: Booking[],
+    query: ReportingQueryDto,
+    ctx: BookingEnrichmentContext,
+  ): Booking[] {
+    const vehicleCategoryFilter = query.vehicleCategory?.trim()
+      ? normalizeVehicleCategoryKey(query.vehicleCategory)
+      : null;
+    const promoFilter: ReportPromoFilter = query.promoFilter ?? 'all';
+    const customerTypeFilter: ReportCustomerTypeFilter =
+      query.customerType ?? 'all';
+
+    return bookings.filter((b) => {
+      if (vehicleCategoryFilter) {
+        const cat = getVehicleCategoryDisplay(b.vehicle?.vehicleType).key;
+        if (cat !== vehicleCategoryFilter) return false;
+      }
+      if (promoFilter !== 'all') {
+        const isPromo = this.isPromoBooking(b, ctx.freeBookingIds);
+        if (promoFilter === 'promo' && !isPromo) return false;
+        if (promoFilter === 'non_promo' && isPromo) return false;
+      }
+      if (customerTypeFilter !== 'all') {
+        const seg = this.getCustomerSegment(
+          b,
+          ctx.corporateEmails,
+        ).toLowerCase();
+        if (seg !== customerTypeFilter) return false;
+      }
+      return true;
+    });
+  }
+
+  private async loadEnrichmentContext(
+    bookings: Booking[],
+  ): Promise<BookingEnrichmentContext> {
+    const customerIds = Array.from(
+      new Set(bookings.map((b) => b.userId).filter(Boolean)),
+    );
+    const bookingIds = bookings.map((b) => b.bookingId).filter(Boolean);
+
+    const [corporateRows, freeRedemptions, customerHistoryRows] =
+      await Promise.all([
+        this.corporateRepo.find({ select: ['businessEmail'] }),
+        bookingIds.length > 0
+          ? this.redemptionRepo
+              .createQueryBuilder('r')
+              .select('r.bookingId', 'bookingId')
+              .where('r.bookingId IN (:...bookingIds)', { bookingIds })
+              .andWhere('r.isFreeBooking = true')
+              .getRawMany<{ bookingId: string }>()
+          : Promise.resolve([]),
+        customerIds.length > 0
+          ? this.bookingRepo
+              .createQueryBuilder('b')
+              .select('b.bookingId', 'bookingId')
+              .addSelect('b.userId', 'userId')
+              .where('b.userId IN (:...customerIds)', { customerIds })
+              .andWhere('b.status != :cancelled', {
+                cancelled: BookingStatus.CANCELLED,
+              })
+              .orderBy('b.bookingTime', 'ASC')
+              .addOrderBy('b.createdOn', 'ASC')
+              .addOrderBy('b.bookingId', 'ASC')
+              .getRawMany<{ bookingId: string; userId: string }>()
+          : Promise.resolve([]),
+      ]);
+
+    const corporateEmails = new Set(
+      corporateRows
+        .map((c) => c.businessEmail?.trim().toLowerCase())
+        .filter((e): e is string => Boolean(e)),
+    );
+
+    const freeBookingIds = new Set(freeRedemptions.map((r) => r.bookingId));
+
+    const firstNonCancelledByUser = new Map<string, string>();
+    for (const row of customerHistoryRows) {
+      if (!firstNonCancelledByUser.has(row.userId)) {
+        firstNonCancelledByUser.set(row.userId, row.bookingId);
+      }
+    }
+
+    return { freeBookingIds, corporateEmails, firstNonCancelledByUser };
+  }
+
+  private toBookingReportRow(
+    booking: Booking,
+    ctx: BookingEnrichmentContext,
+  ): BookingReportRow {
     const vehicle = booking.vehicle;
     const customer = booking.customer;
     const vendor = booking.vendor;
@@ -270,6 +449,17 @@ export class ReportingService {
     const addonsSummary = addons
       .map((a) => `${a.name} (£${parseMoney(a.price).toFixed(2)})`)
       .join('; ');
+    const cat = getVehicleCategoryDisplay(vehicle?.vehicleType);
+    const isPromo = this.isPromoBooking(booking, ctx.freeBookingIds);
+    const customerSegment = this.getCustomerSegment(
+      booking,
+      ctx.corporateEmails,
+    );
+    const repeatStatus =
+      booking.status !== BookingStatus.CANCELLED &&
+      this.isRepeatBooking(booking, ctx.firstNonCancelledByUser)
+        ? 'Repeat'
+        : 'New';
 
     return {
       bookingId: booking.bookingId,
@@ -279,14 +469,18 @@ export class ReportingService {
       status: booking.status,
       paymentStatus: booking.paymentStatus,
       serviceType: booking.serviceType,
+      vehicleCategory: cat.label,
       vehicleType: vehicle?.vehicleType ?? 'unknown',
       vehicleSummary: vehicle
         ? `${vehicle.make} ${vehicle.model} (${vehicle.registrationNumber})`
         : booking.vehicleId,
       registrationNumber: vehicle?.registrationNumber ?? '',
       customerName: formatPersonName(customer) || 'Unknown',
+      customerSegment,
+      repeatStatus,
       customerEmail: customer?.email ?? '',
       customerPhone: customer?.phoneNumber ?? booking.servicePhone ?? '',
+      isPromo,
       vendorId: booking.vendorId ?? null,
       vendorName: formatPersonName(vendor) || 'Unassigned',
       vendorCompany: vendor?.vendorProfile?.companyName ?? '',
@@ -315,12 +509,28 @@ export class ReportingService {
     };
   }
 
-  private computeKpis(bookings: Booking[]): ReportingKpiSummary {
+  private computeKpis(
+    bookings: Booking[],
+    ctx: BookingEnrichmentContext,
+  ): ReportingKpiSummary {
     const totalBookings = bookings.length;
     let confirmedPaidBookings = 0;
     let completedBookings = 0;
+    let promoWashesFulfilled = 0;
+    let nonPromoWashesFulfilled = 0;
+    let promoBookingsCount = 0;
+    let promoWashesPending = 0;
+    let promoFreeWashes = 0;
+    let promoRevenue = 0;
+    let nonPromoRevenue = 0;
+
     let cancelledBookings = 0;
+    let cancelledRefundedCount = 0;
+    let cancelledRefundedAmount = 0;
     let unpaidBookings = 0;
+    let unpaidBookingsAmount = 0;
+    let failedPayments = 0;
+    let failedPaymentsAmount = 0;
     let refundedBookings = 0;
 
     let netRevenue = 0;
@@ -331,29 +541,68 @@ export class ReportingService {
     let ratingSum = 0;
     let totalReviews = 0;
 
+    let repeatWashesCount = 0;
+    let newCustomerWashesCount = 0;
+    const returningCustomerIds = new Set<string>();
+
     for (const b of bookings) {
       const price = parseMoney(b.price);
       const isCancelled = b.status === BookingStatus.CANCELLED;
+      const isCompleted = b.status === BookingStatus.COMPLETED;
       const isCaptured = b.paymentStatus === PaymentStatus.CAPTURED;
       const isRefunded = b.paymentStatus === PaymentStatus.REFUNDED;
+      const isFailed = b.paymentStatus === PaymentStatus.FAILED;
+      const isPromo = this.isPromoBooking(b, ctx.freeBookingIds);
 
-      if (b.status === BookingStatus.COMPLETED) completedBookings += 1;
+      if (isPromo) promoBookingsCount += 1;
+      if (ctx.freeBookingIds.has(b.bookingId)) promoFreeWashes += 1;
+
+      if (isCompleted) {
+        completedBookings += 1;
+        if (isPromo) promoWashesFulfilled += 1;
+        else nonPromoWashesFulfilled += 1;
+      }
+
       if (isCancelled) cancelledBookings += 1;
       if (isRefunded) {
         refundedBookings += 1;
         refundedAmount += price;
       }
 
+      if (isCancelled || isRefunded) {
+        cancelledRefundedCount += 1;
+        cancelledRefundedAmount += price;
+      } else if (isFailed) {
+        failedPayments += 1;
+        failedPaymentsAmount += price;
+      } else if (!isCaptured) {
+        unpaidBookings += 1;
+        unpaidBookingsAmount += price;
+      }
+
       if (isCaptured && !isCancelled) {
         confirmedPaidBookings += 1;
         netRevenue += price;
         totalDiscounts += parseMoney(b.discountAmount);
+        if (isPromo) {
+          promoRevenue += price;
+          if (!isCompleted) promoWashesPending += 1;
+        } else {
+          nonPromoRevenue += price;
+        }
         if (b.payment) {
           platformFees += parseMoney(b.payment.platformFee);
           vendorPayouts += parseMoney(b.payment.vendorPayout);
         }
-      } else if (!isCaptured && !isRefunded && !isCancelled) {
-        unpaidBookings += 1;
+      }
+
+      if (!isCancelled) {
+        if (this.isRepeatBooking(b, ctx.firstNonCancelledByUser)) {
+          repeatWashesCount += 1;
+          returningCustomerIds.add(b.userId);
+        } else {
+          newCustomerWashesCount += 1;
+        }
       }
 
       if (b.review && typeof b.review.rating === 'number') {
@@ -368,8 +617,21 @@ export class ReportingService {
       totalBookings,
       confirmedPaidBookings,
       completedBookings,
+      totalWashesFulfilled: completedBookings,
+      promoWashesFulfilled,
+      nonPromoWashesFulfilled,
+      promoBookingsCount,
+      promoWashesPending,
+      promoFreeWashes,
+      promoRevenue: round2(promoRevenue),
+      nonPromoRevenue: round2(nonPromoRevenue),
       cancelledBookings,
+      cancelledRefundedCount,
+      cancelledRefundedAmount: round2(cancelledRefundedAmount),
       unpaidBookings,
+      unpaidBookingsAmount: round2(unpaidBookingsAmount),
+      failedPayments,
+      failedPaymentsAmount: round2(failedPaymentsAmount),
       refundedBookings,
       grossRevenue,
       netRevenue: round2(netRevenue),
@@ -389,15 +651,285 @@ export class ReportingService {
         totalBookings > 0
           ? round2((cancelledBookings / totalBookings) * 100)
           : 0,
+      returningCustomersCount: returningCustomerIds.size,
+      repeatWashesCount,
+      newCustomerWashesCount,
       averageRating: totalReviews > 0 ? round2(ratingSum / totalReviews) : null,
       totalReviews,
     };
+  }
+
+  private computePendingSchedule(
+    allScopeBookings: Booking[],
+    ctx: BookingEnrichmentContext,
+    now: Date = new Date(),
+  ): PendingWashesSchedule {
+    const { todayKey, weekEndKey, monthEndKey, yearEndKey } =
+      getBusinessPeriodBounds(now);
+
+    let overdueCount = 0;
+    let dueTodayCount = 0;
+    let dueThisWeekCount = 0;
+    let dueThisMonthCount = 0;
+    let dueThisYearCount = 0;
+    let totalPendingWashes = 0;
+    let unpaidPendingCount = 0;
+    const dueTodayList: DueTodayWashItem[] = [];
+
+    for (const b of allScopeBookings) {
+      if (
+        b.status === BookingStatus.CANCELLED ||
+        b.status === BookingStatus.COMPLETED ||
+        b.paymentStatus === PaymentStatus.REFUNDED
+      ) {
+        continue;
+      }
+
+      if (b.paymentStatus !== PaymentStatus.CAPTURED) {
+        unpaidPendingCount += 1;
+        continue;
+      }
+
+      totalPendingWashes += 1;
+      const dayKey = toBusinessDayKey(b.bookingTime);
+
+      if (dayKey < todayKey) {
+        overdueCount += 1;
+      } else {
+        if (dayKey === todayKey) {
+          dueTodayCount += 1;
+          dueTodayList.push({
+            bookingId: b.bookingId,
+            bookingReference: b.bookingReference,
+            customerName: formatPersonName(b.customer) || 'Unknown',
+            vehicleSummary: b.vehicle
+              ? `${b.vehicle.make} ${b.vehicle.model} (${b.vehicle.registrationNumber})`
+              : b.vehicleId,
+            vehicleCategory: getVehicleCategoryDisplay(b.vehicle?.vehicleType)
+              .label,
+            bookingTime: b.bookingTime.toISOString(),
+            status: b.status,
+            vendorName: formatPersonName(b.vendor) || 'Unassigned',
+            isPromo: this.isPromoBooking(b, ctx.freeBookingIds),
+          });
+        }
+        if (dayKey <= weekEndKey) dueThisWeekCount += 1;
+        if (dayKey <= monthEndKey) dueThisMonthCount += 1;
+        if (dayKey <= yearEndKey) dueThisYearCount += 1;
+      }
+    }
+
+    dueTodayList.sort((a, b) => a.bookingTime.localeCompare(b.bookingTime));
+
+    return {
+      overdueCount,
+      dueTodayCount,
+      dueThisWeekCount,
+      dueThisMonthCount,
+      dueThisYearCount,
+      totalPendingWashes,
+      unpaidPendingCount,
+      dueTodayList,
+    };
+  }
+
+  private computeBookingOutcomes(
+    bookings: Booking[],
+    ctx: BookingEnrichmentContext,
+  ): BookingOutcomeRow[] {
+    const total = bookings.length;
+    const buckets: Record<
+      BookingOutcomeRow['key'],
+      { label: string; count: number; value: number }
+    > = {
+      promo_paid: { label: 'Promo Bookings (Paid)', count: 0, value: 0 },
+      non_promo_paid: {
+        label: 'Non-Promo Bookings (Paid)',
+        count: 0,
+        value: 0,
+      },
+      cancelled_refunded: {
+        label: 'Cancelled / Refunded',
+        count: 0,
+        value: 0,
+      },
+      unpaid: { label: 'Unpaid Bookings', count: 0, value: 0 },
+      failed: { label: 'Failed Payments', count: 0, value: 0 },
+    };
+
+    for (const b of bookings) {
+      const price = parseMoney(b.price);
+      if (
+        b.status === BookingStatus.CANCELLED ||
+        b.paymentStatus === PaymentStatus.REFUNDED
+      ) {
+        buckets.cancelled_refunded.count += 1;
+        buckets.cancelled_refunded.value = round2(
+          buckets.cancelled_refunded.value + price,
+        );
+      } else if (b.paymentStatus === PaymentStatus.FAILED) {
+        buckets.failed.count += 1;
+        buckets.failed.value = round2(buckets.failed.value + price);
+      } else if (b.paymentStatus === PaymentStatus.CAPTURED) {
+        const key = this.isPromoBooking(b, ctx.freeBookingIds)
+          ? 'promo_paid'
+          : 'non_promo_paid';
+        buckets[key].count += 1;
+        buckets[key].value = round2(buckets[key].value + price);
+      } else {
+        buckets.unpaid.count += 1;
+        buckets.unpaid.value = round2(buckets.unpaid.value + price);
+      }
+    }
+
+    return (
+      [
+        'promo_paid',
+        'non_promo_paid',
+        'cancelled_refunded',
+        'unpaid',
+        'failed',
+      ] as const
+    ).map((key) => ({
+      key,
+      label: buckets[key].label,
+      count: buckets[key].count,
+      value: buckets[key].value,
+      percentage: total > 0 ? round2((buckets[key].count / total) * 100) : 0,
+    }));
+  }
+
+  private computePromoStatusBreakdown(
+    bookings: Booking[],
+    ctx: BookingEnrichmentContext,
+  ): PromoStatusRow[] {
+    const promoBookings = bookings.filter((b) =>
+      this.isPromoBooking(b, ctx.freeBookingIds),
+    );
+    const map: Record<PromoStatusRow['key'], PromoStatusRow> = {
+      completed: {
+        key: 'completed',
+        label: 'Completed',
+        count: 0,
+        washesPending: 0,
+        revenue: 0,
+      },
+      active_pending: {
+        key: 'active_pending',
+        label: 'Booked / In Progress',
+        count: 0,
+        washesPending: 0,
+        revenue: 0,
+      },
+      cancelled_refunded: {
+        key: 'cancelled_refunded',
+        label: 'Cancelled / Refunded',
+        count: 0,
+        washesPending: 0,
+        revenue: 0,
+      },
+      unpaid_failed: {
+        key: 'unpaid_failed',
+        label: 'Unpaid / Failed',
+        count: 0,
+        washesPending: 0,
+        revenue: 0,
+      },
+    };
+
+    for (const b of promoBookings) {
+      const price = parseMoney(b.price);
+      if (
+        b.status === BookingStatus.CANCELLED ||
+        b.paymentStatus === PaymentStatus.REFUNDED
+      ) {
+        map.cancelled_refunded.count += 1;
+      } else if (b.paymentStatus !== PaymentStatus.CAPTURED) {
+        map.unpaid_failed.count += 1;
+      } else if (b.status === BookingStatus.COMPLETED) {
+        map.completed.count += 1;
+        map.completed.revenue = round2(map.completed.revenue + price);
+      } else {
+        map.active_pending.count += 1;
+        map.active_pending.washesPending += 1;
+        map.active_pending.revenue = round2(map.active_pending.revenue + price);
+      }
+    }
+
+    return Object.values(map);
+  }
+
+  private computeWashesByVehicleCategory(
+    bookings: Booking[],
+    ctx: BookingEnrichmentContext,
+  ): VehicleCategoryWashBreakdown[] {
+    const total = bookings.length;
+    const orderedKeys = ['small_car', 'family_car', 'large_suv_van'];
+    const map = new Map<string, VehicleCategoryWashBreakdown>();
+
+    for (const key of orderedKeys) {
+      map.set(key, {
+        key,
+        label: VEHICLE_CATEGORY_LABELS[key],
+        promoCount: 0,
+        nonPromoCount: 0,
+        totalCount: 0,
+        fulfilledCount: 0,
+        pendingCount: 0,
+        revenue: 0,
+        percentage: 0,
+      });
+    }
+
+    for (const b of bookings) {
+      const { key, label } = getVehicleCategoryDisplay(b.vehicle?.vehicleType);
+      const entry = map.get(key) ?? {
+        key,
+        label,
+        promoCount: 0,
+        nonPromoCount: 0,
+        totalCount: 0,
+        fulfilledCount: 0,
+        pendingCount: 0,
+        revenue: 0,
+        percentage: 0,
+      };
+      const isPromo = this.isPromoBooking(b, ctx.freeBookingIds);
+      entry.totalCount += 1;
+      if (isPromo) entry.promoCount += 1;
+      else entry.nonPromoCount += 1;
+
+      if (b.status === BookingStatus.COMPLETED) {
+        entry.fulfilledCount += 1;
+      } else if (
+        b.status !== BookingStatus.CANCELLED &&
+        b.paymentStatus === PaymentStatus.CAPTURED
+      ) {
+        entry.pendingCount += 1;
+      }
+
+      if (
+        b.paymentStatus === PaymentStatus.CAPTURED &&
+        b.status !== BookingStatus.CANCELLED
+      ) {
+        entry.revenue = round2(entry.revenue + parseMoney(b.price));
+      }
+      map.set(key, entry);
+    }
+
+    return Array.from(map.values())
+      .filter((row) => orderedKeys.includes(row.key) || row.totalCount > 0)
+      .map((row) => ({
+        ...row,
+        percentage: total > 0 ? round2((row.totalCount / total) * 100) : 0,
+      }));
   }
 
   private computeTimeseries(
     bookings: Booking[],
     groupBy: ReportGroupBy,
     dateField: ReportDateField,
+    ctx: BookingEnrichmentContext,
   ): RevenueTimeseriesPoint[] {
     const map = new Map<string, RevenueTimeseriesPoint>();
 
@@ -411,6 +943,11 @@ export class ReportingService {
         bookingsCount: 0,
         paidCount: 0,
         cancelledCount: 0,
+        failedCount: 0,
+        promoWashes: 0,
+        nonPromoWashes: 0,
+        repeatWashes: 0,
+        newWashes: 0,
         revenue: 0,
         platformFees: 0,
         vendorPayouts: 0,
@@ -419,12 +956,26 @@ export class ReportingService {
       entry.bookingsCount += 1;
       if (b.status === BookingStatus.CANCELLED) {
         entry.cancelledCount += 1;
+      } else {
+        if (this.isRepeatBooking(b, ctx.firstNonCancelledByUser)) {
+          entry.repeatWashes += 1;
+        } else {
+          entry.newWashes += 1;
+        }
+      }
+      if (b.paymentStatus === PaymentStatus.FAILED) {
+        entry.failedCount += 1;
       }
       if (
         b.paymentStatus === PaymentStatus.CAPTURED &&
         b.status !== BookingStatus.CANCELLED
       ) {
         entry.paidCount += 1;
+        if (this.isPromoBooking(b, ctx.freeBookingIds)) {
+          entry.promoWashes += 1;
+        } else {
+          entry.nonPromoWashes += 1;
+        }
         entry.revenue = round2(entry.revenue + parseMoney(b.price));
         if (b.payment) {
           entry.platformFees = round2(
@@ -672,47 +1223,50 @@ export class ReportingService {
     };
   }
 
-  private async computeCustomerSummary(
+  private computeCustomerSummary(
     bookings: Booking[],
-  ): Promise<CustomerSummary> {
+    kpis: ReportingKpiSummary,
+  ): CustomerSummary {
     const customerIds = Array.from(
       new Set(bookings.map((b) => b.userId).filter(Boolean)),
     );
-    if (customerIds.length === 0) {
-      return {
-        totalCustomersInPeriod: 0,
-        repeatCustomers: 0,
-        newCustomers: 0,
-      };
-    }
-
-    const rawCounts = await this.bookingRepo
-      .createQueryBuilder('b')
-      .select('b.userId', 'userId')
-      .addSelect('COUNT(*)', 'cnt')
-      .where('b.userId IN (:...customerIds)', { customerIds })
-      .andWhere('b.status != :cancelled', {
-        cancelled: BookingStatus.CANCELLED,
-      })
-      .groupBy('b.userId')
-      .getRawMany<{ userId: string; cnt: string }>();
-
-    const countMap = new Map<string, number>(
-      rawCounts.map((r) => [r.userId, parseInt(r.cnt, 10) || 0]),
-    );
-
-    let repeatCustomers = 0;
-    for (const cid of customerIds) {
-      if ((countMap.get(cid) ?? 0) >= 2) {
-        repeatCustomers += 1;
-      }
-    }
-
     return {
       totalCustomersInPeriod: customerIds.length,
-      repeatCustomers,
-      newCustomers: customerIds.length - repeatCustomers,
+      repeatCustomers: kpis.returningCustomersCount,
+      newCustomers: Math.max(
+        0,
+        customerIds.length - kpis.returningCustomersCount,
+      ),
+      repeatWashes: kpis.repeatWashesCount,
+      newCustomerWashes: kpis.newCustomerWashesCount,
     };
+  }
+
+  private async loadFilteredBookingsWithContext(
+    query: ReportingQueryDto,
+    includeDateBounds: boolean,
+  ): Promise<{
+    bookings: Booking[];
+    ctx: BookingEnrichmentContext;
+    start: Date | null;
+    end: Date | null;
+  }> {
+    const dateField: ReportDateField = query.dateField ?? 'bookingTime';
+    const { start, end } = includeDateBounds
+      ? this.parseDateBounds(query.startDate, query.endDate)
+      : { start: null, end: null };
+
+    const rawBookings = await this.buildFilteredBookingsQuery(
+      query,
+      includeDateBounds ? start : null,
+      includeDateBounds ? end : null,
+      dateField,
+    ).getMany();
+
+    const ctx = await this.loadEnrichmentContext(rawBookings);
+    const bookings = this.applyDerivedFilters(rawBookings, query, ctx);
+
+    return { bookings, ctx, start, end };
   }
 
   private async buildAnalyticsSnapshot(query: ReportingQueryDto): Promise<{
@@ -723,14 +1277,38 @@ export class ReportingService {
     const dateField: ReportDateField = query.dateField ?? 'bookingTime';
     const { start, end } = this.parseDateBounds(query.startDate, query.endDate);
 
-    const [bookings, vendors, corporate] = await Promise.all([
-      this.buildFilteredBookingsQuery(query, start, end, dateField).getMany(),
-      this.vendorRepo.find({ relations: ['user'] }),
-      this.computeCorporateSummary(start, end),
-    ]);
+    const hasDateFilter = Boolean(start || end);
 
-    const customers = await this.computeCustomerSummary(bookings);
-    const rows = bookings.map((b) => this.toBookingReportRow(b));
+    const [{ bookings, ctx }, pendingScopeBookings, vendors, corporate] =
+      await Promise.all([
+        this.loadFilteredBookingsWithContext(query, true),
+        hasDateFilter
+          ? this.buildFilteredBookingsQuery(
+              {
+                ...query,
+                status: undefined,
+                paymentStatus: undefined,
+              },
+              null,
+              null,
+              dateField,
+            ).getMany()
+          : Promise.resolve(null),
+        this.vendorRepo.find({ relations: ['user'] }),
+        this.computeCorporateSummary(start, end),
+      ]);
+
+    const pendingSource = pendingScopeBookings
+      ? this.applyDerivedFilters(
+          pendingScopeBookings,
+          { ...query, status: undefined, paymentStatus: undefined },
+          await this.loadEnrichmentContext(pendingScopeBookings),
+        )
+      : bookings;
+
+    const kpis = this.computeKpis(bookings, ctx);
+    const customers = this.computeCustomerSummary(bookings, kpis);
+    const rows = bookings.map((b) => this.toBookingReportRow(b, ctx));
 
     const analytics: Omit<ReportingAnalyticsResponse, 'bookings'> = {
       filters: {
@@ -741,12 +1319,27 @@ export class ReportingService {
         status: query.status ?? null,
         paymentStatus: query.paymentStatus ?? null,
         serviceType: query.serviceType ?? null,
+        vehicleCategory: query.vehicleCategory?.trim()
+          ? normalizeVehicleCategoryKey(query.vehicleCategory)
+          : null,
+        promoFilter: query.promoFilter ?? 'all',
+        customerType: query.customerType ?? 'all',
         vendorId: query.vendorId ?? null,
         postcode: query.postcode?.trim() || null,
         search: query.search?.trim() || null,
       },
-      kpis: this.computeKpis(bookings),
-      timeseries: this.computeTimeseries(bookings, groupBy, dateField),
+      kpis,
+      pendingSchedule: this.computePendingSchedule(pendingSource, ctx),
+      bookingOutcomes: this.computeBookingOutcomes(bookings, ctx),
+      promoStatusBreakdown: this.computePromoStatusBreakdown(bookings, ctx),
+      washesByVehicleCategory: this.computeWashesByVehicleCategory(
+        bookings,
+        ctx,
+      ),
+      customerSegments: this.computeBreakdown(bookings, (b) =>
+        this.getCustomerSegment(b, ctx.corporateEmails),
+      ),
+      timeseries: this.computeTimeseries(bookings, groupBy, dateField, ctx),
       byStatus: this.computeBreakdown(bookings, (b) => b.status, STATUS_LABELS),
       byPaymentStatus: this.computeBreakdown(
         bookings,
@@ -760,7 +1353,8 @@ export class ReportingService {
       ),
       byVehicleCategory: this.computeBreakdown(
         bookings,
-        (b) => b.vehicle?.vehicleType ?? 'unknown',
+        (b) => getVehicleCategoryDisplay(b.vehicle?.vehicleType).key,
+        VEHICLE_CATEGORY_LABELS,
       ),
       topAddons: this.computeTopAddons(bookings),
       topPostcodes: this.computeTopPostcodes(bookings),
@@ -825,19 +1419,14 @@ export class ReportingService {
   async getBookingsTable(
     query: ReportingQueryDto,
   ): Promise<ReportingAnalyticsResponse['bookings']> {
-    const dateField: ReportDateField = query.dateField ?? 'bookingTime';
     const page = query.page ?? 1;
     const limit = query.limit ?? 25;
-    const { start, end } = this.parseDateBounds(query.startDate, query.endDate);
-
-    const bookings = await this.buildFilteredBookingsQuery(
+    const { bookings, ctx } = await this.loadFilteredBookingsWithContext(
       query,
-      start,
-      end,
-      dateField,
-    ).getMany();
+      true,
+    );
 
-    const allRows = bookings.map((b) => this.toBookingReportRow(b));
+    const allRows = bookings.map((b) => this.toBookingReportRow(b, ctx));
     const total = allRows.length;
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const safePage = Math.min(page, totalPages);
@@ -857,16 +1446,12 @@ export class ReportingService {
     actorId: string,
   ): Promise<{ csv: string; filename: string; rowCount: number }> {
     const dateField: ReportDateField = query.dateField ?? 'bookingTime';
-    const { start, end } = this.parseDateBounds(query.startDate, query.endDate);
-
-    const bookings = await this.buildFilteredBookingsQuery(
+    const { bookings, ctx } = await this.loadFilteredBookingsWithContext(
       query,
-      start,
-      end,
-      dateField,
-    ).getMany();
+      true,
+    );
 
-    const rows = bookings.map((b) => this.toBookingReportRow(b));
+    const rows = bookings.map((b) => this.toBookingReportRow(b, ctx));
     const columns = resolveBookingCsvColumns(query.columns);
     const csv = buildCsvString(rows, columns);
 
@@ -887,6 +1472,9 @@ export class ReportingService {
           status: query.status ?? null,
           paymentStatus: query.paymentStatus ?? null,
           serviceType: query.serviceType ?? null,
+          vehicleCategory: query.vehicleCategory ?? null,
+          promoFilter: query.promoFilter ?? 'all',
+          customerType: query.customerType ?? 'all',
           vendorId: query.vendorId ?? null,
           postcode: query.postcode ?? null,
           search: query.search ?? null,
@@ -950,10 +1538,8 @@ export class ReportingService {
     actorId: string,
   ): Promise<{ csv: string; filename: string; rowCount: number }> {
     const dateField: ReportDateField = query.dateField ?? 'bookingTime';
-    const { start, end } = this.parseDateBounds(query.startDate, query.endDate);
-
-    const [bookings, vendors] = await Promise.all([
-      this.buildFilteredBookingsQuery(query, start, end, dateField).getMany(),
+    const [{ bookings }, vendors] = await Promise.all([
+      this.loadFilteredBookingsWithContext(query, true),
       this.vendorRepo.find({ relations: ['user'] }),
     ]);
 

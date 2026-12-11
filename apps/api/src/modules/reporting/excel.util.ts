@@ -121,6 +121,9 @@ function buildFilterSummaryEntries(
     ['Booking Status', filters.status ?? 'All'],
     ['Payment Status', filters.paymentStatus ?? 'All'],
     ['Service Tier', filters.serviceType ?? 'All'],
+    ['Vehicle Category', filters.vehicleCategory ?? 'All'],
+    ['Promo Filter', filters.promoFilter ?? 'all'],
+    ['Customer Type', filters.customerType ?? 'all'],
     ['Vendor ID', filters.vendorId ?? 'All'],
     ['Postcode Prefix', filters.postcode ?? 'All'],
     ['Search Query', filters.search ?? 'None'],
@@ -319,15 +322,100 @@ export async function buildBookingsExcelBuffer(
       value: analytics.kpis.averageOrderValue,
       fmt: '£#,##0.00',
     },
-    { label: 'Total Bookings', value: analytics.kpis.totalBookings },
+    {
+      label: 'Total Bookings (All Outcomes)',
+      value: analytics.kpis.totalBookings,
+    },
+    {
+      label: 'Total Washes Fulfilled',
+      value: analytics.kpis.totalWashesFulfilled,
+    },
+    {
+      label: 'Promo Washes Fulfilled',
+      value: analytics.kpis.promoWashesFulfilled,
+    },
+    {
+      label: 'Non-Promo Washes Fulfilled',
+      value: analytics.kpis.nonPromoWashesFulfilled,
+    },
+    {
+      label: 'Promo Washes Pending',
+      value: analytics.kpis.promoWashesPending,
+    },
+    {
+      label: 'Promo Revenue (£)',
+      value: analytics.kpis.promoRevenue,
+      fmt: '£#,##0.00',
+    },
+    {
+      label: 'Non-Promo Revenue (£)',
+      value: analytics.kpis.nonPromoRevenue,
+      fmt: '£#,##0.00',
+    },
     {
       label: 'Confirmed Paid Bookings',
       value: analytics.kpis.confirmedPaidBookings,
     },
     { label: 'Completed Bookings', value: analytics.kpis.completedBookings },
-    { label: 'Cancelled Bookings', value: analytics.kpis.cancelledBookings },
-    { label: 'Unpaid Bookings', value: analytics.kpis.unpaidBookings },
+    {
+      label: 'Cancelled / Refunded Bookings',
+      value: analytics.kpis.cancelledRefundedCount,
+    },
+    {
+      label: 'Unpaid Bookings (Pending Checkout)',
+      value: analytics.kpis.unpaidBookings,
+    },
+    {
+      label: 'Unpaid Bookings Value (£)',
+      value: analytics.kpis.unpaidBookingsAmount,
+      fmt: '£#,##0.00',
+    },
+    {
+      label: 'Failed Payments',
+      value: analytics.kpis.failedPayments,
+    },
+    {
+      label: 'Failed Payments Value (£)',
+      value: analytics.kpis.failedPaymentsAmount,
+      fmt: '£#,##0.00',
+    },
     { label: 'Refunded Bookings', value: analytics.kpis.refundedBookings },
+    {
+      label: 'Returning Customers',
+      value: analytics.kpis.returningCustomersCount,
+    },
+    {
+      label: 'Repeat Washes (Returning Customers)',
+      value: analytics.kpis.repeatWashesCount,
+    },
+    {
+      label: 'New Customer Washes',
+      value: analytics.kpis.newCustomerWashesCount,
+    },
+    {
+      label: 'Pending Washes: Overdue',
+      value: analytics.pendingSchedule.overdueCount,
+    },
+    {
+      label: 'Pending Washes: Due Today',
+      value: analytics.pendingSchedule.dueTodayCount,
+    },
+    {
+      label: 'Pending Washes: Due This Week',
+      value: analytics.pendingSchedule.dueThisWeekCount,
+    },
+    {
+      label: 'Pending Washes: Due This Month',
+      value: analytics.pendingSchedule.dueThisMonthCount,
+    },
+    {
+      label: 'Pending Washes: Due This Year',
+      value: analytics.pendingSchedule.dueThisYearCount,
+    },
+    {
+      label: 'Pending Washes: Total Paid Owed',
+      value: analytics.pendingSchedule.totalPendingWashes,
+    },
     {
       label: 'Completion Rate (%)',
       value: analytics.kpis.completionRate,
@@ -397,7 +485,57 @@ export async function buildBookingsExcelBuffer(
     summarySheet.addRow([]);
   };
 
+  const outcomesHeader = summarySheet.addRow([
+    'Booking Outcomes',
+    'Bookings',
+    'Share (%)',
+    'Value (£)',
+  ]);
+  outcomesHeader.eachCell((cell) => {
+    cell.fill = SECTION_FILL;
+    cell.font = { bold: true, color: { argb: 'FF0B192C' } };
+  });
+  for (const outcome of analytics.bookingOutcomes) {
+    const r = summarySheet.addRow([
+      outcome.label,
+      outcome.count,
+      outcome.percentage,
+      outcome.value,
+    ]);
+    r.getCell(3).numFmt = '0.0';
+    r.getCell(4).numFmt = '£#,##0.00';
+  }
+  summarySheet.addRow([]);
+
+  const vehicleHeader = summarySheet.addRow([
+    'Washes by Vehicle Category',
+    'Promo',
+    'Non-Promo',
+    'Total',
+    'Fulfilled',
+    'Pending',
+    'Revenue (£)',
+  ]);
+  vehicleHeader.eachCell((cell) => {
+    cell.fill = SECTION_FILL;
+    cell.font = { bold: true, color: { argb: 'FF0B192C' } };
+  });
+  for (const vc of analytics.washesByVehicleCategory) {
+    const r = summarySheet.addRow([
+      vc.label,
+      vc.promoCount,
+      vc.nonPromoCount,
+      vc.totalCount,
+      vc.fulfilledCount,
+      vc.pendingCount,
+      vc.revenue,
+    ]);
+    r.getCell(7).numFmt = '£#,##0.00';
+  }
+  summarySheet.addRow([]);
+
   addBreakdownSection('Service Tier Breakdown', analytics.byServiceType);
+  addBreakdownSection('Customer Type Breakdown', analytics.customerSegments);
   addBreakdownSection('Booking Status Breakdown', analytics.byStatus);
   addBreakdownSection('Payment Status Breakdown', analytics.byPaymentStatus);
 
@@ -415,7 +553,11 @@ export async function buildBookingsExcelBuffer(
     { header: 'Label', key: 'label', width: 18 },
     { header: 'Bookings', key: 'bookingsCount', width: 14 },
     { header: 'Paid Bookings', key: 'paidCount', width: 14 },
+    { header: 'Promo Washes', key: 'promoWashes', width: 14 },
+    { header: 'Non-Promo Washes', key: 'nonPromoWashes', width: 16 },
+    { header: 'Repeat Washes', key: 'repeatWashes', width: 14 },
     { header: 'Cancelled', key: 'cancelledCount', width: 14 },
+    { header: 'Failed Payments', key: 'failedCount', width: 15 },
     { header: 'Revenue (£)', key: 'revenue', width: 16 },
     { header: 'Platform Fees (£)', key: 'platformFees', width: 18 },
     { header: 'Vendor Payouts (£)', key: 'vendorPayouts', width: 18 },

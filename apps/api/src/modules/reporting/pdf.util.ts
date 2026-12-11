@@ -183,6 +183,12 @@ function buildFilterPills(
   if (filters.status) parts.push(`Status: ${filters.status}`);
   if (filters.paymentStatus) parts.push(`Payment: ${filters.paymentStatus}`);
   if (filters.serviceType) parts.push(`Tier: ${filters.serviceType}`);
+  if (filters.vehicleCategory)
+    parts.push(`Vehicle: ${filters.vehicleCategory}`);
+  if (filters.promoFilter && filters.promoFilter !== 'all')
+    parts.push(`Promo: ${filters.promoFilter}`);
+  if (filters.customerType && filters.customerType !== 'all')
+    parts.push(`Customer: ${filters.customerType}`);
   if (filters.vendorId) parts.push(`Vendor ID: ${filters.vendorId}`);
   if (filters.postcode) parts.push(`Postcode: ${filters.postcode}`);
   if (filters.search) parts.push(`Search: "${filters.search}"`);
@@ -274,22 +280,22 @@ export async function buildReportPdfBuffer(
       {
         label: 'TOTAL BOOKINGS',
         value: String(kpis.totalBookings),
-        sub: `${kpis.confirmedPaidBookings} paid · ${kpis.unpaidBookings} unpaid`,
+        sub: `${kpis.confirmedPaidBookings} paid · ${kpis.unpaidBookings} unpaid · ${kpis.failedPayments} failed`,
       },
       {
-        label: 'AVG ORDER VALUE',
-        value: formatCurrency(kpis.averageOrderValue),
-        sub: `Discounts ${formatCurrency(kpis.totalDiscounts)}`,
+        label: 'WASHES FULFILLED',
+        value: String(kpis.totalWashesFulfilled),
+        sub: `${kpis.promoWashesFulfilled} promo · ${kpis.nonPromoWashesFulfilled} non-promo`,
       },
       {
-        label: 'COMPLETION RATE',
-        value: `${kpis.completionRate.toFixed(1)}%`,
-        sub: `${kpis.completedBookings} completed · ${kpis.cancelledBookings} cancelled`,
+        label: 'REPEAT & RETENTION',
+        value: `${kpis.returningCustomersCount} returning`,
+        sub: `${kpis.repeatWashesCount} repeat · ${kpis.newCustomerWashesCount} new washes`,
       },
       {
-        label: 'REFUNDS',
-        value: formatCurrency(kpis.refundedAmount),
-        sub: `${kpis.refundedBookings} refunded booking(s)`,
+        label: 'PENDING SCHEDULE',
+        value: `${analytics.pendingSchedule.totalPendingWashes} paid owed`,
+        sub: `${analytics.pendingSchedule.overdueCount} overdue · ${analytics.pendingSchedule.dueTodayCount} today · ${analytics.pendingSchedule.dueThisWeekCount} wk`,
       },
       {
         label: 'CUSTOMER CSAT',
@@ -297,7 +303,7 @@ export async function buildReportPdfBuffer(
           kpis.averageRating !== null
             ? `${kpis.averageRating.toFixed(2)} / 5.0`
             : 'N/A',
-        sub: `${kpis.totalReviews} review(s) · ${analytics.customers.repeatCustomers} repeat`,
+        sub: `${kpis.totalReviews} review(s) · AOV ${formatCurrency(kpis.averageOrderValue)}`,
       },
       {
         label: 'CORPORATE LEADS',
@@ -344,6 +350,84 @@ export async function buildReportPdfBuffer(
     doc.y = startY + cardH * 2 + gap + 14;
 
     // Breakdowns
+    drawSectionHeading(doc, 'Booking Outcomes', margin, contentWidth);
+    drawTable(
+      doc,
+      analytics.bookingOutcomes,
+      [
+        { header: 'Outcome', weight: 3, getValue: (r) => r.label },
+        {
+          header: 'Bookings',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.count),
+        },
+        {
+          header: '% of Bookings',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => `${r.percentage.toFixed(1)}%`,
+        },
+        {
+          header: 'Value (£)',
+          weight: 1.5,
+          align: 'right',
+          getValue: (r) => formatCurrency(r.value),
+        },
+      ],
+      margin,
+      contentWidth,
+      'No booking outcome data available.',
+    );
+
+    drawSectionHeading(doc, 'Washes by Vehicle Category', margin, contentWidth);
+    drawTable(
+      doc,
+      analytics.washesByVehicleCategory,
+      [
+        { header: 'Vehicle Category', weight: 2.5, getValue: (r) => r.label },
+        {
+          header: 'Promo',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.promoCount),
+        },
+        {
+          header: 'Non-Promo',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.nonPromoCount),
+        },
+        {
+          header: 'Total',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.totalCount),
+        },
+        {
+          header: 'Fulfilled',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.fulfilledCount),
+        },
+        {
+          header: 'Pending',
+          weight: 1,
+          align: 'right',
+          getValue: (r) => String(r.pendingCount),
+        },
+        {
+          header: 'Revenue (£)',
+          weight: 1.4,
+          align: 'right',
+          getValue: (r) => formatCurrency(r.revenue),
+        },
+      ],
+      margin,
+      contentWidth,
+      'No vehicle category data available.',
+    );
+
     drawSectionHeading(doc, 'Service Tier Breakdown', margin, contentWidth);
     drawTable(
       doc,

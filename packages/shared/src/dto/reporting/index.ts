@@ -4,6 +4,8 @@ import type { ServiceType } from '../../enums/service-type.enum.js';
 
 export type ReportGroupBy = 'day' | 'week' | 'month';
 export type ReportDateField = 'bookingTime' | 'createdOn';
+export type ReportPromoFilter = 'all' | 'promo' | 'non_promo';
+export type ReportCustomerTypeFilter = 'all' | 'individual' | 'corporate';
 
 export const BOOKING_CSV_COLUMN_DEFINITIONS = [
   { key: 'bookingReference', label: 'Booking Reference' },
@@ -13,12 +15,17 @@ export const BOOKING_CSV_COLUMN_DEFINITIONS = [
   { key: 'status', label: 'Booking Status' },
   { key: 'paymentStatus', label: 'Payment Status' },
   { key: 'serviceType', label: 'Service Tier' },
-  { key: 'vehicleType', label: 'Vehicle Category' },
+  { key: 'vehicleCategory', label: 'Vehicle Category' },
+  { key: 'vehicleType', label: 'Raw Vehicle Type' },
   { key: 'vehicleSummary', label: 'Vehicle' },
   { key: 'registrationNumber', label: 'Registration' },
   { key: 'customerName', label: 'Customer Name' },
+  { key: 'customerSegment', label: 'Customer Type' },
+  { key: 'repeatStatus', label: 'New / Repeat' },
   { key: 'customerEmail', label: 'Customer Email' },
   { key: 'customerPhone', label: 'Customer Phone' },
+  { key: 'isPromo', label: 'Promo Booking' },
+  { key: 'promotionTitle', label: 'Promotion' },
   { key: 'vendorName', label: 'Detailer / Vendor' },
   { key: 'vendorCompany', label: 'Vendor Company' },
   { key: 'serviceAddress', label: 'Service Address' },
@@ -29,7 +36,6 @@ export const BOOKING_CSV_COLUMN_DEFINITIONS = [
   { key: 'addonsTotal', label: 'Add-ons Total (£)' },
   { key: 'originalPrice', label: 'Original Price (£)' },
   { key: 'discountAmount', label: 'Discount (£)' },
-  { key: 'promotionTitle', label: 'Promotion' },
   { key: 'finalPrice', label: 'Final Price (£)' },
   { key: 'platformFee', label: 'Platform Fee (£)' },
   { key: 'vendorPayout', label: 'Vendor Payout (£)' },
@@ -49,6 +55,9 @@ export interface ReportingQueryParams {
   status?: BookingStatus;
   paymentStatus?: PaymentStatus;
   serviceType?: ServiceType;
+  vehicleCategory?: string;
+  promoFilter?: ReportPromoFilter;
+  customerType?: ReportCustomerTypeFilter;
   vendorId?: string;
   postcode?: string;
   search?: string;
@@ -61,8 +70,21 @@ export interface ReportingKpiSummary {
   totalBookings: number;
   confirmedPaidBookings: number;
   completedBookings: number;
+  totalWashesFulfilled: number;
+  promoWashesFulfilled: number;
+  nonPromoWashesFulfilled: number;
+  promoBookingsCount: number;
+  promoWashesPending: number;
+  promoFreeWashes: number;
+  promoRevenue: number;
+  nonPromoRevenue: number;
   cancelledBookings: number;
+  cancelledRefundedCount: number;
+  cancelledRefundedAmount: number;
   unpaidBookings: number;
+  unpaidBookingsAmount: number;
+  failedPayments: number;
+  failedPaymentsAmount: number;
   refundedBookings: number;
   grossRevenue: number;
   netRevenue: number;
@@ -73,8 +95,67 @@ export interface ReportingKpiSummary {
   averageOrderValue: number;
   completionRate: number;
   cancellationRate: number;
+  returningCustomersCount: number;
+  repeatWashesCount: number;
+  newCustomerWashesCount: number;
   averageRating: number | null;
   totalReviews: number;
+}
+
+export interface DueTodayWashItem {
+  bookingId: string;
+  bookingReference: string;
+  customerName: string;
+  vehicleSummary: string;
+  vehicleCategory: string;
+  bookingTime: string;
+  status: BookingStatus;
+  vendorName: string;
+  isPromo: boolean;
+}
+
+export interface PendingWashesSchedule {
+  overdueCount: number;
+  dueTodayCount: number;
+  dueThisWeekCount: number;
+  dueThisMonthCount: number;
+  dueThisYearCount: number;
+  totalPendingWashes: number;
+  unpaidPendingCount: number;
+  dueTodayList: DueTodayWashItem[];
+}
+
+export interface BookingOutcomeRow {
+  key:
+    | 'promo_paid'
+    | 'non_promo_paid'
+    | 'cancelled_refunded'
+    | 'unpaid'
+    | 'failed';
+  label: string;
+  count: number;
+  value: number;
+  percentage: number;
+}
+
+export interface PromoStatusRow {
+  key: 'completed' | 'active_pending' | 'cancelled_refunded' | 'unpaid_failed';
+  label: string;
+  count: number;
+  washesPending: number;
+  revenue: number;
+}
+
+export interface VehicleCategoryWashBreakdown {
+  key: string;
+  label: string;
+  promoCount: number;
+  nonPromoCount: number;
+  totalCount: number;
+  fulfilledCount: number;
+  pendingCount: number;
+  revenue: number;
+  percentage: number;
 }
 
 export interface RevenueTimeseriesPoint {
@@ -83,6 +164,11 @@ export interface RevenueTimeseriesPoint {
   bookingsCount: number;
   paidCount: number;
   cancelledCount: number;
+  failedCount: number;
+  promoWashes: number;
+  nonPromoWashes: number;
+  repeatWashes: number;
+  newWashes: number;
   revenue: number;
   platformFees: number;
   vendorPayouts: number;
@@ -136,6 +222,8 @@ export interface CustomerSummary {
   totalCustomersInPeriod: number;
   repeatCustomers: number;
   newCustomers: number;
+  repeatWashes: number;
+  newCustomerWashes: number;
 }
 
 export interface BookingReportRow {
@@ -146,12 +234,16 @@ export interface BookingReportRow {
   status: BookingStatus;
   paymentStatus: PaymentStatus;
   serviceType: ServiceType;
+  vehicleCategory: string;
   vehicleType: string;
   vehicleSummary: string;
   registrationNumber: string;
   customerName: string;
+  customerSegment: 'Individual' | 'Corporate';
+  repeatStatus: 'New' | 'Repeat';
   customerEmail: string;
   customerPhone: string;
+  isPromo: boolean;
   vendorId: string | null;
   vendorName: string;
   vendorCompany: string;
@@ -181,11 +273,19 @@ export interface ReportingAnalyticsResponse {
     status: BookingStatus | null;
     paymentStatus: PaymentStatus | null;
     serviceType: ServiceType | null;
+    vehicleCategory: string | null;
+    promoFilter: ReportPromoFilter;
+    customerType: ReportCustomerTypeFilter;
     vendorId: string | null;
     postcode: string | null;
     search: string | null;
   };
   kpis: ReportingKpiSummary;
+  pendingSchedule: PendingWashesSchedule;
+  bookingOutcomes: BookingOutcomeRow[];
+  promoStatusBreakdown: PromoStatusRow[];
+  washesByVehicleCategory: VehicleCategoryWashBreakdown[];
+  customerSegments: BreakdownItem[];
   timeseries: RevenueTimeseriesPoint[];
   byStatus: BreakdownItem[];
   byPaymentStatus: BreakdownItem[];
