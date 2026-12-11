@@ -33,6 +33,8 @@ import AdminUsersPage from './pages/admin/AdminUsersPage'
 import AdminUserDetailsPage from './pages/admin/AdminUserDetailsPage'
 import AdminVendorsPage from './pages/admin/AdminVendorsPage'
 import AdminReportingPage from './pages/admin/AdminReportingPage'
+import AdminVouchersPage from './pages/admin/AdminVouchersPage'
+import RedeemVoucherPage from './pages/RedeemVoucherPage'
 
 function RootRedirect() {
   const { user, loading } = useAuth()
@@ -52,6 +54,8 @@ function App() {
       <Route path="/set-password" element={<SetPasswordPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
+      <Route path="/redeem" element={<RedeemVoucherPage />} />
+      <Route path="/vouchers/redeem" element={<RedeemVoucherPage />} />
 
       <Route
         element={
@@ -89,6 +93,7 @@ function App() {
         <Route path="/admin/corporate" element={<AdminCorporatePage />} />
         <Route path="/admin/addons" element={<AdminAddonsPage />} />
         <Route path="/admin/promotions" element={<AdminPromotionsPage />} />
+        <Route path="/admin/vouchers" element={<AdminVouchersPage />} />
         <Route path="/admin/users" element={<AdminUsersPage />} />
         <Route path="/admin/users/:id" element={<AdminUserDetailsPage />} />
         <Route path="/admin/vendors" element={<AdminVendorsPage />} />

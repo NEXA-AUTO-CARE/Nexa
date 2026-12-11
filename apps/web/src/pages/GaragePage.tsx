@@ -5,7 +5,8 @@ import { isValidPhoneNumber, type CreateCorporateFleetEnquiryDto, type CreateVeh
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { motion, AnimatePresence } from "framer-motion";
-import { Car, Plus, X, Truck, Send, Trash2, Droplets, Gift, Check } from "lucide-react";
+import { Car, Plus, X, Truck, Send, Trash2, Droplets, Gift, Check, AlertTriangle } from "lucide-react";
+import { VOUCHER_MAX_VEHICLES_PER_ACCOUNT } from "@nexa/shared";
 import VehicleCategorySelector, {
   type VehicleCategoryId,
   buildCategories,
@@ -71,6 +72,7 @@ const GaragePage = () => {
   }, [location.state, location.pathname, navigate]);
 
   const isCorporate = selectedCategory === "corporate_fleet";
+  const maxVehiclesReached = vehicles.length >= VOUCHER_MAX_VEHICLES_PER_ACCOUNT;
   const allCategories = buildCategories(vehicleCategories, labelFor, descriptionFor, priceFor, numericPriceFor);
   const categoryMeta = selectedCategory
     ? allCategories.find((c) => c.id === selectedCategory)!
@@ -96,6 +98,9 @@ const GaragePage = () => {
         corporateData.businessEmail &&
         isValidPhoneNumber(corporateData.businessPhone)
       );
+    }
+    if (maxVehiclesReached && !isGiftMode) {
+      return false;
     }
     const vehicleValid = !!(plate && make && model);
     if (isGiftMode) {
@@ -179,7 +184,12 @@ const GaragePage = () => {
   return (
     <div className="px-4 pt-12 pb-6 space-y-5">
       <div className="flex items-center justify-between">
-        <h1 className="font-heading text-2xl font-bold">My Garage</h1>
+        <div>
+          <h1 className="font-heading text-2xl font-bold">My Garage</h1>
+          <p className="text-xs text-muted-foreground">
+            {vehicles.length} of {VOUCHER_MAX_VEHICLES_PER_ACCOUNT} vehicles registered
+          </p>
+        </div>
         <div className="flex gap-2">
           <Button
             size="sm"
@@ -211,7 +221,26 @@ const GaragePage = () => {
             <VehicleCategorySelector selected={selectedCategory} onSelect={setSelectedCategory} />
 
             <AnimatePresence>
-              {selectedCategory && !isCorporate && (
+              {selectedCategory && !isCorporate && maxVehiclesReached && !isGiftMode && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs space-y-2">
+                  <div className="flex items-center gap-2 font-semibold text-amber-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Maximum {VOUCHER_MAX_VEHICLES_PER_ACCOUNT} vehicles per account</span>
+                  </div>
+                  <p className="text-muted-foreground leading-relaxed">
+                    Accounts can register up to {VOUCHER_MAX_VEHICLES_PER_ACCOUNT} vehicles. Need cover for more vehicles? Switch to Corporate Fleet above for a standard-rate care plan.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSelectedCategory("corporate_fleet")}
+                  >
+                    Switch to Fleet Enquiry
+                  </Button>
+                </div>
+              )}
+              {selectedCategory && !isCorporate && (!maxVehiclesReached || isGiftMode) && (
                 <motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}

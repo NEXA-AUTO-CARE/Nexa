@@ -51,8 +51,11 @@ export function SetPasswordPage() {
       if (!isAdminRole(user.role)) {
         trackSignUpCompleted()
       }
+      const pendingCode = sessionStorage.getItem('nexa_pending_voucher_code')
       if (user.role === 'admin' || user.role === 'superadmin') {
         navigate('/admin/dashboard', { replace: true })
+      } else if (pendingCode) {
+        navigate(`/redeem?code=${encodeURIComponent(pendingCode)}`, { replace: true })
       } else {
         navigate('/dashboard', { replace: true })
       }

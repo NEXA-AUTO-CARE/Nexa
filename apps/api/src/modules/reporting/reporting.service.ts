@@ -312,6 +312,10 @@ export class ReportingService {
       stripePaymentIntentId: payment?.stripePaymentIntentId ?? '',
       transactionReference: payment?.transactionReference ?? '',
       rating: booking.review?.rating ?? null,
+      paymentMethod: booking.paymentMethod ?? 'card',
+      creditsUsed: booking.creditsUsed ?? 0,
+      cardAmount: parseMoney(booking.cardAmount ?? booking.price).toFixed(2),
+      voucherCreditValue: parseMoney(booking.voucherCreditValue).toFixed(2),
     };
   }
 
@@ -330,6 +334,10 @@ export class ReportingService {
     let vendorPayouts = 0;
     let ratingSum = 0;
     let totalReviews = 0;
+    let voucherWashesCount = 0;
+    let cardWashesCount = 0;
+    let voucherWashValueTotal = 0;
+    let voucherVendorPayouts = 0;
 
     for (const b of bookings) {
       const price = parseMoney(b.price);
@@ -351,6 +359,19 @@ export class ReportingService {
         if (b.payment) {
           platformFees += parseMoney(b.payment.platformFee);
           vendorPayouts += parseMoney(b.payment.vendorPayout);
+        }
+        if (
+          (b.creditsUsed ?? 0) > 0 ||
+          b.paymentMethod === 'credit' ||
+          b.paymentMethod === 'split'
+        ) {
+          voucherWashesCount += 1;
+          voucherWashValueTotal += parseMoney(b.voucherCreditValue);
+          if (b.payment) {
+            voucherVendorPayouts += parseMoney(b.payment.vendorPayout);
+          }
+        } else {
+          cardWashesCount += 1;
         }
       } else if (!isCaptured && !isRefunded && !isCancelled) {
         unpaidBookings += 1;
@@ -391,6 +412,10 @@ export class ReportingService {
           : 0,
       averageRating: totalReviews > 0 ? round2(ratingSum / totalReviews) : null,
       totalReviews,
+      voucherWashesCount,
+      cardWashesCount,
+      voucherWashValueTotal: round2(voucherWashValueTotal),
+      voucherVendorPayouts: round2(voucherVendorPayouts),
     };
   }
 

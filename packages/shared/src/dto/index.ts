@@ -7,4 +7,5 @@ export * from './corporate/index.js';
 export * from './admin/index.js';
 export * from './promotions/index.js';
 export * from './reporting/index.js';
+export * from './vouchers/index.js';
 

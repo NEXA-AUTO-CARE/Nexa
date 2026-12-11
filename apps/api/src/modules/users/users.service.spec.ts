@@ -296,6 +296,11 @@ describe('UsersService', () => {
         displayName: 'Alice',
         otpVerified: false,
         createdAt: '2026-05-09T12:00:00.000Z',
+        isActive: undefined,
+        stripeAccountId: undefined,
+        partnerConsent: false,
+        partnerConsentAt: null,
+        referredPartnerId: null,
       });
     });
 

@@ -276,6 +276,10 @@ describe('ReportingService', () => {
       cancellationRate: 33.33,
       averageRating: 5,
       totalReviews: 1,
+      cardWashesCount: 1,
+      voucherWashesCount: 0,
+      voucherWashValueTotal: 0,
+      voucherVendorPayouts: 0,
     });
 
     expect(result.timeseries).toHaveLength(3);

@@ -1,4 +1,4 @@
-import { PaymentStatus } from '@nexa/shared';
+import { BookingPaymentMethod, PaymentStatus } from '@nexa/shared';
 import {
   Column,
   Entity,
@@ -52,4 +52,30 @@ export class Payment extends AuditEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   paidOutAt: Date | null;
+
+  @Column({
+    type: 'varchar',
+    length: 20,
+    default: BookingPaymentMethod.CARD,
+    name: 'payment_method',
+  })
+  paymentMethod: BookingPaymentMethod;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+    name: 'card_amount',
+  })
+  cardAmount: string | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    nullable: true,
+    name: 'gross_wash_value',
+  })
+  grossWashValue: string | null;
 }

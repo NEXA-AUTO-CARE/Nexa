@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
-import { normalizeVehicleCategoryKey } from '@nexa/shared'
+import {
+  DEFAULT_VOUCHER_SETTINGS,
+  VOUCHER_SETTINGS_KEY,
+  normalizeVehicleCategoryKey,
+  type VoucherSettingsConfig,
+} from '@nexa/shared'
 import { api } from '../../lib/api-client'
 import {
   DollarSign,
@@ -14,6 +19,7 @@ import {
   Mail,
   RotateCcw,
   Clock,
+  Ticket,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
@@ -151,6 +157,9 @@ export default function AdminSettingsPage() {
   const [templates, setTemplates] = useState<MessageTemplates>(() => structuredClone(DEFAULT_TEMPLATES))
   const [activeTemplateTab, setActiveTemplateTab] = useState<string>('booked')
   const [timeSlots, setTimeSlots] = useState<TimeSlot[]>([])
+  const [voucherSettings, setVoucherSettings] = useState<VoucherSettingsConfig>({
+    ...DEFAULT_VOUCHER_SETTINGS,
+  })
 
   const loadSettings = async () => {
     try {
@@ -163,6 +172,16 @@ export default function AdminSettingsPage() {
       const termsSetting = data.find((s) => s.key === 'terms_and_conditions')
       const templatesSetting = data.find((s) => s.key === 'notification_templates')
       const timeSlotsSetting = data.find((s) => s.key === 'booking_time_slots')
+      const voucherSetting = data.find((s) => s.key === VOUCHER_SETTINGS_KEY)
+
+      if (voucherSetting?.value) {
+        try {
+          setVoucherSettings({
+            ...DEFAULT_VOUCHER_SETTINGS,
+            ...(JSON.parse(voucherSetting.value) as Partial<VoucherSettingsConfig>),
+          })
+        } catch { /* ignore */ }
+      }
 
       if (categoriesSetting && categoriesSetting.value) {
         try {
@@ -1012,6 +1031,63 @@ export default function AdminSettingsPage() {
               </div>
             </motion.div>
           </AnimatePresence>
+        </div>
+      </div>
+
+      {/* SECTION: NEXA CARE VOUCHER SETTINGS */}
+      <div className="rounded-2xl border border-nexa-border-subtle bg-nexa-bg/80 overflow-hidden shadow-lg">
+        <div className="p-6 border-b border-nexa-border-subtle flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-nexa-mint/5 to-transparent">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-nexa-mint/10 border border-nexa-mint/20 flex items-center justify-center text-nexa-mint">
+              <Ticket className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-lg text-nexa-text">NEXA Care Voucher Rules & Reminders</h2>
+              <p className="text-xs text-nexa-text-secondary">
+                Configure per-vehicle pace limit, cancellation cut-off, visit vehicle caps, and automated reminder timings.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => handleSaveSetting(VOUCHER_SETTINGS_KEY, JSON.stringify(voucherSettings))}
+            disabled={saveLoading === VOUCHER_SETTINGS_KEY}
+            className="flex items-center gap-2 py-2.5 px-4 rounded-xl bg-nexa-mint text-nexa-bg-deep font-bold text-xs hover:opacity-90 disabled:opacity-50"
+          >
+            <Save className="w-4 h-4" />
+            <span>{saveLoading === VOUCHER_SETTINGS_KEY ? 'Saving…' : 'Save Voucher Rules'}</span>
+          </button>
+        </div>
+
+        <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          {(
+            [
+              { key: 'paceLimitDays', label: 'Pace Limit (days per vehicle)' },
+              { key: 'cancelCutoffHours', label: 'Cancel Cut-off (hours before wash)' },
+              { key: 'noBookingReminderDays', label: 'No-Booking Reminder (days after activation)' },
+              { key: 'expiryReminder1Days', label: 'Expiry Reminder 1 (days before expiry)' },
+              { key: 'expiryReminder2Days', label: 'Expiry Reminder 2 (days before expiry)' },
+              { key: 'expiryThresholdReportDays', label: 'Report "Close to Expiry" Window (days)' },
+              { key: 'maxVehiclesPerAccount', label: 'Max Vehicles Per Account' },
+              { key: 'maxVehiclesPerVisit', label: 'Max Vehicles Per Credit Visit' },
+              { key: 'slotMinutesPerVehicle', label: 'Slot Duration Per Vehicle (mins)' },
+            ] as const
+          ).map(({ key, label }) => (
+            <div key={key} className="space-y-1.5">
+              <label className="block font-semibold text-nexa-text-secondary">{label}</label>
+              <input
+                type="number"
+                min={1}
+                value={voucherSettings[key]}
+                onChange={(e) =>
+                  setVoucherSettings((prev) => ({
+                    ...prev,
+                    [key]: Math.max(1, parseInt(e.target.value, 10) || 1),
+                  }))
+                }
+                className="w-full px-3.5 py-2 rounded-xl border border-nexa-border-subtle bg-nexa-bg-deep text-sm text-nexa-text"
+              />
+            </div>
+          ))}
         </div>
       </div>
     </div>

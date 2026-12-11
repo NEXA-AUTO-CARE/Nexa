@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { BookingStatus, PaymentStatus } from '@nexa/shared';
+import {
+  BookingPaymentMethod,
+  BookingStatus,
+  PaymentStatus,
+} from '@nexa/shared';
 import type { PaymentResponse } from '@nexa/shared';
 import { In, Repository } from 'typeorm';
 import Stripe from 'stripe';
@@ -67,11 +71,22 @@ export class PaymentsService {
     }
 
     // 1. Verify all bookings exist and belong to user
-    const bookings = await Promise.all(
+    let bookings = await Promise.all(
       targetBookingIds.map((id) =>
         this.bookingsService.verifyMyBooking(id, userId),
       ),
     );
+
+    if (
+      dto.useCredits !== undefined &&
+      this.bookingsService.prepareBookingsForCheckoutMode
+    ) {
+      bookings = await this.bookingsService.prepareBookingsForCheckoutMode(
+        userId,
+        targetBookingIds,
+        dto.useCredits,
+      );
+    }
 
     for (const booking of bookings) {
       if (
@@ -87,6 +102,31 @@ export class PaymentsService {
         booking.paymentStatus === PaymentStatus.REFUNDED
       ) {
         throw new BadRequestException('Booking is already paid');
+      }
+    }
+
+    const totalPriceNumBeforeIntent = bookings.reduce(
+      (sum, b) => sum + parseFloat(b.price),
+      0,
+    );
+    if (
+      dto.useCredits === true &&
+      totalPriceNumBeforeIntent <= 0 &&
+      this.bookingsService.confirmBookingsWithCredits
+    ) {
+      const confirmed = await this.bookingsService.confirmBookingsWithCredits(
+        userId,
+        targetBookingIds,
+      );
+      const primaryPayment = await this.paymentRepo.findOne({
+        where: { bookingId: confirmed[0].bookingId },
+      });
+      if (primaryPayment) {
+        return {
+          ...this.toResponse(primaryPayment),
+          bookingIds: targetBookingIds,
+          amount: '0.00',
+        };
       }
     }
 
@@ -147,14 +187,9 @@ export class PaymentsService {
     }
 
     if (sharedIntentId && !sharedIntentId.startsWith('pi_mock_')) {
-      const intent =
-        await this.stripe.paymentIntents.retrieve(sharedIntentId);
+      const intent = await this.stripe.paymentIntents.retrieve(sharedIntentId);
       if (intent.status === 'succeeded') {
-        await this.syncPaymentStatusByIntentId(
-          sharedIntentId,
-          userId,
-          'admin',
-        );
+        await this.syncPaymentStatusByIntentId(sharedIntentId, userId, 'admin');
         throw new BadRequestException('Booking is already paid');
       }
       if (intent.status === 'canceled') {
@@ -223,10 +258,17 @@ export class PaymentsService {
       let payment = existingPayments.find(
         (p) => p.bookingId === booking.bookingId,
       );
-      const split = splitPayout(booking.price);
+      const cardAmtNum = parseFloat(booking.cardAmount || booking.price || '0');
+      const voucherCreditNum = parseFloat(booking.voucherCreditValue || '0');
+      const grossWashValue = cardAmtNum + voucherCreditNum;
+      const split = splitPayout(grossWashValue.toFixed(2));
       if (payment) {
         payment.stripePaymentIntentId = sharedIntentId!;
         payment.amount = booking.price;
+        payment.cardAmount = booking.price;
+        payment.grossWashValue = grossWashValue.toFixed(2);
+        payment.paymentMethod =
+          booking.paymentMethod ?? BookingPaymentMethod.CARD;
         payment.platformFee = split.platformFee;
         payment.vendorPayout = split.vendorPayout;
       } else {
@@ -237,6 +279,9 @@ export class PaymentsService {
           stripePaymentIntentId: sharedIntentId!,
           transactionReference,
           amount: booking.price,
+          cardAmount: booking.price,
+          grossWashValue: grossWashValue.toFixed(2),
+          paymentMethod: booking.paymentMethod ?? BookingPaymentMethod.CARD,
           platformFee: split.platformFee,
           vendorPayout: split.vendorPayout,
           status: PaymentStatus.PENDING,
@@ -304,6 +349,11 @@ export class PaymentsService {
             continue;
           }
           if (payment.status !== newStatus) {
+            if (newStatus === PaymentStatus.CAPTURED) {
+              await this.bookingsService.finalizeSplitCreditReservation?.(
+                payment.bookingId,
+              );
+            }
             payment.status = newStatus;
             await this.paymentRepo.save(payment);
             this.logger.log(
@@ -451,6 +501,11 @@ export class PaymentsService {
       }
 
       if (payment.status !== newStatus) {
+        if (newStatus === PaymentStatus.CAPTURED) {
+          await this.bookingsService.finalizeSplitCreditReservation?.(
+            payment.bookingId,
+          );
+        }
         payment.status = newStatus;
         await this.paymentRepo.save(payment);
         this.logger.log(
@@ -501,6 +556,12 @@ export class PaymentsService {
     const booking = await this.bookingsService.findById(bookingId);
     if (!booking) {
       throw new NotFoundException('Booking not found');
+    }
+
+    if (booking.paymentMethod === BookingPaymentMethod.CREDIT) {
+      throw new BadRequestException(
+        'Voucher credit washes have no cash value and cannot be refunded to a card.',
+      );
     }
 
     let payment = await this.paymentRepo.findOne({ where: { bookingId } });
