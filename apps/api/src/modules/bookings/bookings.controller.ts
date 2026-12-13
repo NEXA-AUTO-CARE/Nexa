@@ -113,11 +113,7 @@ export class BookingsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RebookDto,
   ): Promise<BookingResponse> {
-    const booking = await this.bookings.rebook(
-      id,
-      user.userId,
-      dto.bookingTime,
-    );
+    const booking = await this.bookings.rebook(id, user.userId, dto);
     return this.bookings.toResponse(booking);
   }
 

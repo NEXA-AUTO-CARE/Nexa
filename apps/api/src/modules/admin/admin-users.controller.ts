@@ -3,8 +3,11 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
+  ParseUUIDPipe,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -15,12 +18,16 @@ import {
   ApiTags,
   ApiQuery,
 } from '@nestjs/swagger';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { UsersService } from '../users/users.service';
 import { PublicUserDto } from '../users/dto/public-user.dto';
 import { BookingsService } from '../bookings/bookings.service';
+import { AdminRebookDto } from '../bookings/dto/create-booking.dto';
+import { AuditTrailService } from '../../common/audit/audit-trail.service';
 import type { UpdateUserAdminDto, BookingResponse } from '@nexa/shared';
 
 @ApiTags('admin')
@@ -32,6 +39,7 @@ export class AdminUsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly bookingsService: BookingsService,
+    @Optional() private readonly auditTrail?: AuditTrailService,
   ) {}
 
   @Get()
@@ -65,6 +73,37 @@ export class AdminUsersController {
     await this.usersService.findById(id);
     const bookings = await this.bookingsService.findAllByUser(id);
     return bookings.map((b) => this.bookingsService.toResponse(b));
+  }
+
+  @Post(':id/rebook')
+  @ApiOperation({
+    summary: 'Admin: create/rebook a wash for a customer from their profile',
+  })
+  @ApiOkResponse({ description: 'New pending booking created for customer' })
+  async rebookForUser(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdminRebookDto,
+  ): Promise<BookingResponse> {
+    await this.usersService.findById(id);
+    const booking = await this.bookingsService.adminRebookForUser(id, dto);
+
+    if (this.auditTrail) {
+      await this.auditTrail.record(
+        'BOOKING',
+        booking.bookingId,
+        'ADMIN_USER_REBOOK',
+        null,
+        {
+          customerId: id,
+          bookingTime: dto.bookingTime,
+          sendPaymentLink: dto.sendPaymentLink !== false,
+        },
+        actor.userId,
+      );
+    }
+
+    return this.bookingsService.toResponse(booking);
   }
 
   @Patch(':id')

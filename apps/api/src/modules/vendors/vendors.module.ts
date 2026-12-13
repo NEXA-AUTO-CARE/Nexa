@@ -1,6 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { VendorProfile, User } from '../../database/entities';
+import { VendorProfile, User, Booking } from '../../database/entities';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RolesModule } from '../roles/roles.module';
 import { UsersModule } from '../users/users.module';
@@ -10,7 +10,7 @@ import { VendorsController } from './vendors.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([VendorProfile, User]),
+    TypeOrmModule.forFeature([VendorProfile, User, Booking]),
     forwardRef(() => UsersModule),
     RolesModule,
     NotificationsModule,

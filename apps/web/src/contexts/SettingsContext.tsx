@@ -1,12 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   BLOCKED_BOOKING_DATES_KEY,
+  BLOCKED_BOOKING_SLOTS_KEY,
   BOOKING_FEE,
   SERVICE_LABELS,
   normalizeVehicleCategoryKey,
   parseBlockedBookingDates,
+  parseBlockedBookingSlots,
   resolveCategoryPrice,
   type BlockedBookingDate,
+  type BlockedBookingSlot,
   type VehicleCategoryConfig,
 } from '@nexa/shared'
 import { api } from '../lib/api-client'
@@ -38,6 +41,8 @@ interface SettingsData {
   timeSlots: TimeSlot[]
   /** Admin-blocked booking days (YYYY-MM-DD, Europe/London) */
   blockedDates: BlockedBookingDate[]
+  /** Admin-blocked individual booking time slots (YYYY-MM-DD + hour, Europe/London) */
+  blockedSlots: BlockedBookingSlot[]
 }
 
 interface SettingsContextValue extends SettingsData {
@@ -104,6 +109,7 @@ const DEFAULTS: SettingsData = {
     { key: 'late_evening', label: 'Late Evening (6:00 PM)', hour: 18 }
   ],
   blockedDates: [],
+  blockedSlots: [],
 }
 
 const CACHE_KEY = 'nexa_settings_cache'
@@ -159,6 +165,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         customerTypes: parseStringArray(map.get('customer_type'), DEFAULTS.customerTypes),
         timeSlots: tryParseJson(map.get('booking_time_slots'), DEFAULTS.timeSlots),
         blockedDates: parseBlockedBookingDates(map.get(BLOCKED_BOOKING_DATES_KEY)),
+        blockedSlots: parseBlockedBookingSlots(map.get(BLOCKED_BOOKING_SLOTS_KEY)),
       }
       setData(next)
       // Persist to localStorage for cache-on-load

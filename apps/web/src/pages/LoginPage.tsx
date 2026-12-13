@@ -42,8 +42,11 @@ export function LoginPage() {
       })
       trackLogin(user.role)
       const pendingCode = sessionStorage.getItem('nexa_pending_voucher_code')
-      if (user.role === 'admin' || user.role === 'superadmin') {
+      const normalizedRole = user.role?.toLowerCase()
+      if (normalizedRole === 'admin' || normalizedRole === 'superadmin' || normalizedRole === 'super_admin') {
         navigate('/admin/dashboard', { replace: true })
+      } else if (normalizedRole === 'vendor') {
+        navigate('/vendor/dashboard', { replace: true })
       } else if (pendingCode) {
         navigate(`/redeem?code=${encodeURIComponent(pendingCode)}`, { replace: true })
       } else {

@@ -21,7 +21,10 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { BookingsService } from '../bookings/bookings.service';
 import { VendorsService } from '../vendors/vendors.service';
-import { AssignVendorDto } from '../bookings/dto/create-booking.dto';
+import {
+  AdminRebookDto,
+  AssignVendorDto,
+} from '../bookings/dto/create-booking.dto';
 import { PaymentsService } from '../payments/payments.service';
 import type { BookingResponse } from '@nexa/shared';
 import { BadRequestException } from '@nestjs/common';
@@ -192,6 +195,33 @@ export class AdminBookingsController {
       'UPDATE_BOOKING_DETAILS',
       null,
       { ...dto },
+      user.userId,
+    );
+
+    return this.bookingsService.toResponse(booking);
+  }
+
+  @Post(':id/rebook')
+  @ApiOperation({
+    summary: 'Admin: rebook a wash on behalf of a customer (phone rebooking)',
+  })
+  @ApiOkResponse({ description: 'New pending booking created for customer' })
+  async rebookForCustomer(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdminRebookDto,
+  ): Promise<BookingResponse> {
+    const booking = await this.bookingsService.adminRebookFromBooking(id, dto);
+
+    await this.auditTrail.record(
+      'BOOKING',
+      booking.bookingId,
+      'ADMIN_REBOOK',
+      { sourceBookingId: id },
+      {
+        bookingTime: dto.bookingTime,
+        sendPaymentLink: dto.sendPaymentLink !== false,
+      },
       user.userId,
     );
 

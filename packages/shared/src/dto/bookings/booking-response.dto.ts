@@ -30,7 +30,11 @@ export interface BookingResponse {
   postTown?: string | null;
   postcode?: string | null;
   uprn?: string | null;
+  vendorId?: string | null;
   vendorName?: string;
+  vendorConfirmedAt?: string | null;
+  vendorConfirmedBy?: string | null;
+  vendorCompletionNotes?: string | null;
   customerName?: string;
   customerEmail?: string;
   customerPhone?: string;

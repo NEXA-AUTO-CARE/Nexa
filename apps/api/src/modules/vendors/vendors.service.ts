@@ -4,14 +4,15 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { UserRole } from '@nexa/shared';
+import { BookingStatus, PaymentStatus, UserRole } from '@nexa/shared';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'node:crypto';
 import { Repository } from 'typeorm';
-import { User, VendorProfile } from '../../database/entities';
+import { Booking, User, VendorProfile } from '../../database/entities';
 import { VendorApprovalStatus } from '../../database/entities/vendor-profile.entity';
 import { MessageTemplateService } from '../notifications/message-template.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -35,6 +36,9 @@ export class VendorsService implements OnModuleInit {
     private readonly notifications: NotificationsService,
     private readonly templateService: MessageTemplateService,
     private readonly config: ConfigService,
+    @Optional()
+    @InjectRepository(Booking)
+    private readonly bookingRepo?: Repository<Booking>,
   ) {}
 
   async onModuleInit() {
@@ -236,14 +240,54 @@ export class VendorsService implements OnModuleInit {
     }
   }
 
-  // Financials placeholder for Admin
   async getVendorFinancials(vendorId: string) {
-    const _profile = await this.findById(vendorId);
-    // Here we can sum up completed bookings. This will be implemented fully once we have bookings context.
+    await this.findById(vendorId);
+    if (!this.bookingRepo) {
+      return {
+        vendorId,
+        totalSales: 0,
+        totalBookings: 0,
+        completedBookings: 0,
+        activeBookings: 0,
+        pendingCompletionBookings: 0,
+      };
+    }
+
+    const bookings = await this.bookingRepo.find({
+      where: { vendorId },
+      relations: ['payment'],
+    });
+
+    const nonCancelled = bookings.filter(
+      (b) => b.status !== BookingStatus.CANCELLED,
+    );
+    const completed = nonCancelled.filter(
+      (b) => b.status === BookingStatus.COMPLETED,
+    );
+    const active = nonCancelled.filter(
+      (b) => b.status !== BookingStatus.COMPLETED,
+    );
+    const totalSales = completed.reduce((sum, b) => {
+      if (b.payment && b.payment.status === PaymentStatus.CAPTURED) {
+        const payout = parseFloat(b.payment.vendorPayout || '0');
+        return sum + (Number.isNaN(payout) ? 0 : payout);
+      }
+      if (b.paymentStatus === PaymentStatus.CAPTURED) {
+        const price = parseFloat(b.price || '0');
+        return (
+          sum + (Number.isNaN(price) ? 0 : Math.round(price * 0.85 * 100) / 100)
+        );
+      }
+      return sum;
+    }, 0);
+
     return {
       vendorId,
-      totalSales: 0,
-      totalBookings: 0,
+      totalSales: Math.round(totalSales * 100) / 100,
+      totalBookings: nonCancelled.length,
+      completedBookings: completed.length,
+      activeBookings: active.length,
+      pendingCompletionBookings: active.length,
     };
   }
 

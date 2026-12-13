@@ -19,10 +19,12 @@ import {
   Trash2,
   Edit,
   X,
-  Clock
+  Clock,
+  RotateCcw
 } from 'lucide-react'
 import { BookingStatus, PaymentStatus } from '@nexa/shared'
 import { motion, AnimatePresence } from 'framer-motion'
+import AdminRebookModal from '../../components/admin/AdminRebookModal'
 
 interface Addon {
   addonId: string
@@ -44,6 +46,8 @@ interface Booking {
   addons?: Addon[]
   vendorId?: string
   vendorName?: string
+  vendorConfirmedAt?: string | null
+  vendorCompletionNotes?: string | null
   customerName?: string
   customerEmail?: string
   customerPhone?: string
@@ -82,6 +86,7 @@ export default function AdminBookingDetailsPage() {
   const [editAddress, setEditAddress] = useState('')
   const [editAddonIds, setEditAddonIds] = useState<string[]>([])
   const [allAddons, setAllAddons] = useState<Addon[]>([])
+  const [showRebookModal, setShowRebookModal] = useState(false)
 
   type RawBooking = {
     customer?: { firstName?: string; lastName?: string; displayName?: string; email?: string; phoneNumber?: string }
@@ -319,7 +324,16 @@ export default function AdminBookingDetailsPage() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowRebookModal(true)}
+            disabled={processing}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-nexa-mint/30 bg-nexa-mint/15 hover:bg-nexa-mint/25 text-nexa-mint text-sm font-semibold transition-all duration-300 disabled:opacity-50"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Rebook</span>
+          </button>
           <button
             onClick={openEditModal}
             disabled={processing || isCompleted || isCancelled}
@@ -470,11 +484,24 @@ export default function AdminBookingDetailsPage() {
             <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
               <div>
                 {booking.vendorId ? (
-                  <div className="flex items-center gap-2 text-sm text-nexa-mint">
-                    <CheckSquare className="w-5 h-5" />
-                    <span>
-                      Assigned to: <strong className="font-semibold text-nexa-text">{booking.vendorName}</strong>
-                    </span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-sm text-nexa-mint">
+                      <CheckSquare className="w-5 h-5" />
+                      <span>
+                        Assigned to: <strong className="font-semibold text-nexa-text">{booking.vendorName}</strong>
+                      </span>
+                    </div>
+                    {booking.vendorConfirmedAt ? (
+                      <p className="text-xs text-nexa-mint">
+                        ✓ Vendor confirmed completion on{' '}
+                        {new Date(booking.vendorConfirmedAt).toLocaleString('en-GB')}
+                        {booking.vendorCompletionNotes ? ` — "${booking.vendorCompletionNotes}"` : ''}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-amber-400">
+                        Awaiting vendor confirmation of wash completion before closing.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="flex items-center gap-2 text-sm text-amber-400">
@@ -546,9 +573,19 @@ export default function AdminBookingDetailsPage() {
                 <option value={BookingStatus.ASSIGNED}>Assigned (Detailer Linked)</option>
                 <option value={BookingStatus.ACCEPTED}>Accepted (Confirmed by Detailer)</option>
                 <option value={BookingStatus.IN_PROGRESS}>In Progress</option>
-                <option value={BookingStatus.COMPLETED}>Completed</option>
+                <option
+                  value={BookingStatus.COMPLETED}
+                  disabled={!booking.vendorConfirmedAt}
+                >
+                  Completed {!booking.vendorConfirmedAt ? '(Requires Vendor Confirmation)' : ''}
+                </option>
                 <option value={BookingStatus.CANCELLED}>Cancelled</option>
               </select>
+              {!booking.vendorConfirmedAt && (
+                <p className="text-[11px] text-amber-400">
+                  The assigned vendor must confirm wash completion in the Vendor Portal before this booking can be marked Completed.
+                </p>
+              )}
               <button
                 disabled={processing || newStatus === booking.status}
                 onClick={handleUpdateStatus}
@@ -888,6 +925,15 @@ export default function AdminBookingDetailsPage() {
           </div>
         )}
       </AnimatePresence>
+      {showRebookModal && (
+        <AdminRebookModal
+          sourceBooking={booking}
+          onClose={() => setShowRebookModal(false)}
+          onSuccess={() => {
+            loadData()
+          }}
+        />
+      )}
     </div>
   )
 }

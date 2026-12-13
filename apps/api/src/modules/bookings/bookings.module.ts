@@ -14,6 +14,7 @@ import { VouchersModule } from '../vouchers/vouchers.module';
 import { BookingsController } from './bookings.controller';
 import { BookingsListener } from './bookings.listener';
 import { BookingsService } from './bookings.service';
+import { VendorBookingsController } from './vendor-bookings.controller';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { BookingsService } from './bookings.service';
     VouchersModule,
   ],
   providers: [BookingsService, BookingsListener],
-  controllers: [BookingsController],
+  controllers: [BookingsController, VendorBookingsController],
   exports: [BookingsService],
 })
 export class BookingsModule {}

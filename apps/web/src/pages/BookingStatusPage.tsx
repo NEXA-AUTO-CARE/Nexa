@@ -1,14 +1,15 @@
-import { BookingStatus, toBusinessDateKey, type BookingResponse } from "@nexa/shared";
+import { BookingStatus, toBusinessDateKey, toBusinessHour, type BookingResponse } from "@nexa/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
-import { Check, Clock, User, MapPin, Camera, Star, XCircle, Edit, X } from "lucide-react";
+import { Check, Clock, User, MapPin, Camera, Star, XCircle, Edit, X, RotateCcw } from "lucide-react";
 import { api } from "../lib/api-client";
 import { trackBookingCancelled } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
+import { CustomerRebookModal } from "../components/booking/CustomerRebookModal";
 const STEP_ORDER: BookingStatus[] = [
   BookingStatus.BOOKED,
   BookingStatus.ASSIGNED,
@@ -40,7 +41,7 @@ function formatWhen(iso?: string) {
 const BookingStatusPage = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const { blockedDates } = useSettings();
+  const { blockedDates, blockedSlots } = useSettings();
 
   const { data: booking, isLoading } = useQuery<BookingResponse>({
     queryKey: ["booking", id],
@@ -69,6 +70,7 @@ const BookingStatusPage = () => {
   const [editAddress, setEditAddress] = useState("");
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [showRebookModal, setShowRebookModal] = useState(false);
 
   const openEditModal = () => {
     if (!booking) return;
@@ -88,10 +90,20 @@ const BookingStatusPage = () => {
     try {
       if (!editBookingTime) throw new Error("Please select a date and time");
       if (!editAddress.trim()) throw new Error("Please enter a service address");
-      const newDateKey = editBookingTime.slice(0, 10);
-      const currentDateKey = booking.bookingTime ? toBusinessDateKey(new Date(booking.bookingTime)) : "";
+      const newDt = new Date(editBookingTime);
+      const newDateKey = toBusinessDateKey(newDt);
+      const newHour = toBusinessHour(newDt);
+      const currentDt = booking.bookingTime ? new Date(booking.bookingTime) : null;
+      const currentDateKey = currentDt ? toBusinessDateKey(currentDt) : "";
+      const currentHour = currentDt ? toBusinessHour(currentDt) : -1;
       if (newDateKey !== currentDateKey && blockedDates.some((b) => b.date === newDateKey)) {
         throw new Error("We're not taking bookings on this date. Please choose another day.");
+      }
+      if (
+        (newDateKey !== currentDateKey || newHour !== currentHour) &&
+        blockedSlots.some((s) => s.date === newDateKey && s.hour === newHour)
+      ) {
+        throw new Error("The selected time slot is unavailable. Please choose another time or day.");
       }
 
       await api.patch(`/bookings/${booking.bookingId}`, {
@@ -287,6 +299,15 @@ const BookingStatusPage = () => {
                 <Edit className="h-4 w-4" /> Edit Booking
               </Button>
             )}
+            {(booking.status === BookingStatus.COMPLETED || cancelled) && (
+              <Button
+                variant="outline"
+                className="flex-1 gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
+                onClick={() => setShowRebookModal(true)}
+              >
+                <RotateCcw className="h-4 w-4" /> Book Again
+              </Button>
+            )}
             <Button
               variant="secondary"
               className="flex-1 gap-1.5"
@@ -427,6 +448,12 @@ const BookingStatusPage = () => {
             </div>
           </motion.div>
         </div>
+      )}
+      {showRebookModal && booking && (
+        <CustomerRebookModal
+          booking={booking}
+          onClose={() => setShowRebookModal(false)}
+        />
       )}
     </div>
   );

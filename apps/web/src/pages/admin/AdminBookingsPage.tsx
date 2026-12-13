@@ -19,8 +19,10 @@ import {
   Settings,
   Phone,
   Mail,
+  RotateCcw,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
+import AdminRebookModal from '../../components/admin/AdminRebookModal'
 
 interface Addon {
   addonId: string
@@ -41,6 +43,7 @@ interface Booking {
   addons?: Addon[]
   vendorId?: string
   vendorName?: string
+  vendorConfirmedAt?: string | null
   customerName?: string
   customerEmail?: string
   customerPhone?: string
@@ -77,6 +80,7 @@ export default function AdminBookingsPage() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [processingId, setProcessingId] = useState<string | null>(null)
+  const [rebookSource, setRebookSource] = useState<Booking | null>(null)
 
   type RawBooking = {
     customer?: { firstName?: string; lastName?: string; displayName?: string; email?: string; phoneNumber?: string }
@@ -486,13 +490,22 @@ export default function AdminBookingsPage() {
                   )}
 
                   {/* Detailer Matching Status */}
-                  <div className="pt-2">
+                  <div className="pt-2 space-y-1">
                     {booking.vendorId ? (
-                      <div className="flex items-center gap-2 text-xs text-nexa-mint mt-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-nexa-mint mt-2">
                         <CheckSquare className="w-4 h-4" />
                         <span>
                           Assigned to: <strong className="font-semibold">{booking.vendorName}</strong>
                         </span>
+                        {booking.vendorConfirmedAt ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-nexa-mint/15 border border-nexa-mint/30 text-nexa-mint">
+                            Vendor Confirmed
+                          </span>
+                        ) : !isCancelled ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                            Awaiting Vendor Confirmation
+                          </span>
+                        ) : null}
                       </div>
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-amber-400 mt-2">
@@ -523,6 +536,15 @@ export default function AdminBookingsPage() {
                     >
                       <Settings className="w-4 h-4" />
                       Manage & Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRebookSource(booking)}
+                      className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl border border-nexa-mint/30 bg-nexa-mint/10 hover:bg-nexa-mint/20 text-nexa-mint text-xs font-semibold transition-all duration-300"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Rebook for Customer
                     </button>
 
                     {/* Assign Matching Controls */}
@@ -626,6 +648,16 @@ export default function AdminBookingsPage() {
             )
           })}
         </div>
+      )}
+
+      {rebookSource && (
+        <AdminRebookModal
+          sourceBooking={rebookSource}
+          onClose={() => setRebookSource(null)}
+          onSuccess={() => {
+            loadData()
+          }}
+        />
       )}
     </div>
   )

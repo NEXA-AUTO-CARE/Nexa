@@ -35,6 +35,9 @@ import AdminVendorsPage from './pages/admin/AdminVendorsPage'
 import AdminReportingPage from './pages/admin/AdminReportingPage'
 import AdminVouchersPage from './pages/admin/AdminVouchersPage'
 import RedeemVoucherPage from './pages/RedeemVoucherPage'
+import VendorLayout from './pages/vendor/VendorLayout'
+import VendorDashboardPage from './pages/vendor/VendorDashboardPage'
+import VendorBookingDetailsPage from './pages/vendor/VendorBookingDetailsPage'
 
 function RootRedirect() {
   const { user, loading } = useAuth()
@@ -56,6 +59,7 @@ function App() {
       <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
       <Route path="/redeem" element={<RedeemVoucherPage />} />
       <Route path="/vouchers/redeem" element={<RedeemVoucherPage />} />
+      <Route path="/vendor/login" element={<Navigate to="/login" replace />} />
 
       <Route
         element={
@@ -98,6 +102,18 @@ function App() {
         <Route path="/admin/users/:id" element={<AdminUserDetailsPage />} />
         <Route path="/admin/vendors" element={<AdminVendorsPage />} />
         <Route path="/admin/settings" element={<AdminSettingsPage />} />
+      </Route>
+
+      <Route
+        element={
+          <ProtectedRoute roles={['vendor']}>
+            <VendorLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route path="/vendor" element={<Navigate to="/vendor/dashboard" replace />} />
+        <Route path="/vendor/dashboard" element={<VendorDashboardPage />} />
+        <Route path="/vendor/bookings/:id" element={<VendorBookingDetailsPage />} />
       </Route>
 
       <Route path="*" element={<NotFound />} />

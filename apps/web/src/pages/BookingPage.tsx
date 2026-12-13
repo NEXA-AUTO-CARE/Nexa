@@ -35,7 +35,7 @@ const BookingPage = () => {
   const { totalAvailableCredits, earliestExpiry, vehicleEligibility, creditSummary } = useMyCredits();
   const { addons } = useAddons();
   const { toast } = useToast();
-  const { priceFor, labelFor, serviceLabelFor, customerTypes = ["Individual", "Corporate"], timeSlots = [], blockedDates = [] } = useSettings();
+  const { priceFor, labelFor, serviceLabelFor, customerTypes = ["Individual", "Corporate"], timeSlots = [], blockedDates = [], blockedSlots = [] } = useSettings();
 
   const serviceLabel = serviceLabelFor();
 
@@ -158,16 +158,21 @@ const BookingPage = () => {
   }, [baseServiceTotal, selectedVehiclesList, addonsByVehicle, addons]);
 
   const isSelectedDateBlocked = !!date && blockedDates.some((b) => b.date === date);
+  const blockedHoursForSelectedDate = useMemo(
+    () => new Set(blockedSlots.filter((s) => s.date === date).map((s) => s.hour)),
+    [blockedSlots, date],
+  );
 
   const availableTimeSlots = useMemo(() => {
     if (!date) return timeSlots;
     if (isSelectedDateBlocked) return [];
     const nowPlus48Hours = Date.now() + 48 * 60 * 60 * 1000 - 60000;
     return timeSlots.filter((slot) => {
+      if (blockedHoursForSelectedDate.has(slot.hour)) return false;
       const slotTime = new Date(`${date}T${String(slot.hour).padStart(2, "0")}:00:00`).getTime();
       return slotTime >= nowPlus48Hours;
     });
-  }, [date, timeSlots, isSelectedDateBlocked]);
+  }, [date, timeSlots, isSelectedDateBlocked, blockedHoursForSelectedDate]);
 
   const minDateString = useMemo(() => {
     const now = new Date();
@@ -185,6 +190,47 @@ const BookingPage = () => {
       setTime("");
     }
   }, [time, availableTimeSlots]);
+
+  // Pre-fill vehicle, address, phone, and add-ons when rebooking from a previous booking
+  const rebookFromId = searchParams.get("rebookFrom");
+  useEffect(() => {
+    if (!rebookFromId) return;
+    let cancelled = false;
+    api
+      .get<BookingResponse>(`/bookings/${rebookFromId}`)
+      .then(({ data: prev }) => {
+        if (cancelled) return;
+        if (prev.vehicleId) {
+          setSelectedVehicleIds([prev.vehicleId]);
+          if (prev.addons && prev.addons.length > 0) {
+            setAddonsByVehicle({
+              [prev.vehicleId]: prev.addons.map((a) => a.addonId).filter(Boolean),
+            });
+          }
+        }
+        if (prev.serviceAddress) {
+          setAddress(prev.serviceAddress);
+          setAddressLine1(prev.addressLine1 ?? "");
+          setAddressLine2(prev.addressLine2 ?? "");
+          setAddressLine3(prev.addressLine3 ?? "");
+          setPostTown(prev.postTown ?? "");
+          setPostcodeVal(prev.postcode ?? "");
+          setUprnVal(prev.uprn ?? "");
+          setLatVal(prev.latitude ?? null);
+          setLonVal(prev.longitude ?? null);
+          setAddressConfirmed(true);
+        }
+        if (prev.servicePhone) {
+          setPhone(prev.servicePhone);
+        }
+      })
+      .catch(() => {
+        // Ignore if prior booking is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rebookFromId]);
 
   const servicePhoneValid = isValidPhoneNumber(phone);
   const servicePhoneInvalid = phone.trim().length > 0 && !servicePhoneValid;
@@ -621,6 +667,11 @@ const BookingPage = () => {
           {isSelectedDateBlocked && (
             <p className="mt-2 text-xs text-destructive">
               We&apos;re not taking bookings on this date. Please choose another day.
+            </p>
+          )}
+          {!isSelectedDateBlocked && date && availableTimeSlots.length === 0 && (
+            <p className="mt-2 text-xs text-destructive">
+              All time slots on this date are unavailable. Please choose another day.
             </p>
           )}
         </div>

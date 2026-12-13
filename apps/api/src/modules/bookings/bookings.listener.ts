@@ -1,12 +1,14 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
-import { BookingPaymentMethod } from '@nexa/shared';
+import { BookingPaymentMethod, BookingStatus } from '@nexa/shared';
 import { MessageTemplateService } from '../notifications/message-template.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TEMPLATES_KEY } from '../notifications/templates/booking.templates';
 import type { BookingNotificationContext } from '../notifications/templates/booking.templates';
 import {
   BookingCreatedEvent,
+  BookingPaymentLinkEvent,
   BookingStatusChangedEvent,
 } from './events/booking.events';
 
@@ -23,6 +25,7 @@ export class BookingsListener {
   constructor(
     private readonly notifications: NotificationsService,
     private readonly templateService: MessageTemplateService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   @OnEvent(BookingCreatedEvent.EVENT_NAME)
@@ -69,6 +72,46 @@ export class BookingsListener {
 
     this.logger.log(
       `[EVENT] booking.status_changed (${previousStatus} → ${booking.status}) → notifying ${customer.displayName}`,
+    );
+    await this.notifications.notify(customer, content);
+
+    if (booking.status === BookingStatus.ASSIGNED && booking.vendor) {
+      const ctx = this.buildContext(booking);
+      const frontendUrl =
+        this.config?.get<string>(
+          'app.frontendUrl',
+          'https://nexaautocare.com',
+        ) ?? 'https://nexaautocare.com';
+      const jobUrl = `${frontendUrl}/vendor/bookings/${booking.bookingId}`;
+      const vendorContent = {
+        subject: `New Wash Job Assigned (${ctx.bookingRef})`,
+        html: `<p>Hi ${booking.vendor.displayName || 'Partner'},</p><p>You have been assigned a new wash job (Ref: <strong>${ctx.bookingRef}</strong>) for <strong>${ctx.vehicleSummary}</strong> on <strong>${ctx.bookingTime}</strong> at ${booking.serviceAddress}.</p><p><a href="${jobUrl}">Open job in Vendor Portal to Accept &amp; Confirm Completion</a></p>`,
+        smsText: `NEXA: New job assigned (${ctx.bookingRef}) for ${ctx.vehicleSummary} on ${ctx.bookingTime}. View & confirm completion: ${jobUrl}`,
+      };
+      await this.notifications.notify(booking.vendor, vendorContent);
+    }
+  }
+
+  @OnEvent(BookingPaymentLinkEvent.EVENT_NAME)
+  async handlePaymentLink(event: BookingPaymentLinkEvent): Promise<void> {
+    const { booking } = event;
+    const customer = booking.customer;
+    if (!customer) return;
+
+    const ctx = this.buildContext(booking);
+    const frontendUrl =
+      this.config?.get<string>('app.frontendUrl', 'https://nexaautocare.com') ??
+      'https://nexaautocare.com';
+    const paymentUrl = `${frontendUrl}/payment?bookingId=${booking.bookingId}`;
+    const amount = parseFloat(booking.price || '0').toFixed(2);
+
+    const content = {
+      subject: `Complete Payment for Your NEXA Booking (${ctx.bookingRef})`,
+      html: `<p>Hi ${ctx.customerName},</p><p>Your wash booking (Ref: <strong>${ctx.bookingRef}</strong>) for <strong>${ctx.vehicleSummary}</strong> on <strong>${ctx.bookingTime}</strong> has been scheduled.</p><p>Total due: <strong>£${amount}</strong></p><p><a href="${paymentUrl}">Complete Payment Now</a></p>`,
+      smsText: `NEXA: Your wash (${ctx.bookingRef}) for ${ctx.vehicleSummary} on ${ctx.bookingTime} is scheduled (£${amount}). Complete payment: ${paymentUrl}`,
+    };
+    this.logger.log(
+      `[EVENT] booking.payment_link → notifying ${customer.displayName} (${ctx.bookingRef})`,
     );
     await this.notifications.notify(customer, content);
   }

@@ -198,4 +198,14 @@ export class Booking extends AuditEntity {
 
   @Column({ type: 'uuid', nullable: true, name: 'voucher_id' })
   voucherId: string | null;
+
+  /* ---- Vendor Completion Confirmation ---- */
+  @Column({ type: 'timestamptz', nullable: true, name: 'vendor_confirmed_at' })
+  vendorConfirmedAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true, name: 'vendor_confirmed_by' })
+  vendorConfirmedBy: string | null;
+
+  @Column({ type: 'text', nullable: true, name: 'vendor_completion_notes' })
+  vendorCompletionNotes: string | null;
 }

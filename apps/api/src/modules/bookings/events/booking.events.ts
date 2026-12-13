@@ -18,3 +18,8 @@ export class BookingCancelledEvent {
   static readonly EVENT_NAME = 'booking.cancelled' as const;
   constructor(public readonly booking: Booking) {}
 }
+
+export class BookingPaymentLinkEvent {
+  static readonly EVENT_NAME = 'booking.payment_link' as const;
+  constructor(public readonly booking: Booking) {}
+}
