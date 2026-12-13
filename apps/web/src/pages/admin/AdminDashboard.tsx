@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../lib/api-client'
+import { fetchReportingAnalytics } from '../../lib/reporting-api'
+import type { ReportingKpiSummary } from '@nexa/shared'
 import {
   TrendingUp,
   Calendar,
@@ -11,6 +13,10 @@ import {
   CheckCircle,
   AlertTriangle,
   BarChart3,
+  CheckCircle2,
+  XCircle,
+  CreditCard,
+  Repeat,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import AdminScheduleCalendar from '../../components/admin/AdminScheduleCalendar'
@@ -38,6 +44,7 @@ interface CorporateLead {
 export default function AdminDashboard() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [corporateLeads, setCorporateLeads] = useState<CorporateLead[]>([])
+  const [kpis, setKpis] = useState<ReportingKpiSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,12 +52,14 @@ export default function AdminDashboard() {
     async function loadData() {
       try {
         setLoading(true)
-        const [bookingsRes, corporateRes] = await Promise.all([
+        const [bookingsRes, corporateRes, analyticsRes] = await Promise.all([
           api.get<Booking[]>('/admin/bookings'),
           api.get<CorporateLead[]>('/corporate-fleet'),
+          fetchReportingAnalytics({ groupBy: 'month', limit: 1 }),
         ])
         setBookings(bookingsRes.data)
         setCorporateLeads(corporateRes.data)
+        setKpis(analyticsRes.kpis)
       } catch (err) {
         console.error('Failed to load dashboard data', err)
         setError('Could not fetch metrics. Please check your credentials or try again.')
@@ -61,19 +70,22 @@ export default function AdminDashboard() {
     loadData()
   }, [])
 
-  // Calculations - Confirmed Paid Bookings
+  // Calculations - Confirmed Paid Bookings & Operations Alerts
   const paidBookings = bookings.filter(
     (b) => b.paymentStatus?.toLowerCase() === 'captured' && b.status.toLowerCase() !== 'cancelled'
   )
 
   const unpaidBookings = bookings.filter(
-    (b) => b.paymentStatus?.toLowerCase() !== 'captured' && b.paymentStatus?.toLowerCase() !== 'refunded' && b.status.toLowerCase() !== 'cancelled'
+    (b) =>
+      b.paymentStatus?.toLowerCase() !== 'captured' &&
+      b.paymentStatus?.toLowerCase() !== 'refunded' &&
+      b.paymentStatus?.toLowerCase() !== 'failed' &&
+      b.status.toLowerCase() !== 'cancelled'
   )
 
-  const totalRevenue = paidBookings.reduce((sum, b) => {
-    const parsed = parseFloat(b.price || '0')
-    return sum + (Number.isNaN(parsed) ? 0 : parsed)
-  }, 0)
+  const failedPaymentBookings = bookings.filter(
+    (b) => b.paymentStatus?.toLowerCase() === 'failed' && b.status.toLowerCase() !== 'cancelled'
+  )
 
   const activeLeads = corporateLeads.filter((lead) => lead.status === 'new')
   const unassignedJobs = paidBookings.filter((b) => !b.vendorId)
@@ -150,7 +162,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* METRIC CARDS */}
+      {/* CORE METRIC CARDS (ROW 1: VOLUME, FULFILLMENT & REVENUE) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         {/* TOTAL REVENUE */}
         <motion.div
@@ -159,7 +171,7 @@ export default function AdminDashboard() {
         >
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
-              Total Revenue
+              Revenue Collected
             </span>
             <div className="w-10 h-10 rounded-xl bg-nexa-mint/15 flex items-center justify-center text-nexa-mint">
               <TrendingUp className="w-5 h-5" />
@@ -167,22 +179,22 @@ export default function AdminDashboard() {
           </div>
           <div>
             <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
-              £{totalRevenue.toFixed(2)}
+              £{(kpis?.netRevenue ?? 0).toFixed(2)}
             </h3>
             <p className="text-[11px] text-nexa-text-secondary">
-              From {paidBookings.length} confirmed paid washes
+              From {kpis?.confirmedPaidBookings ?? paidBookings.length} paid · Avg £{(kpis?.averageOrderValue ?? 0).toFixed(2)}
             </p>
           </div>
         </motion.div>
 
-        {/* CONFIRMED PAID BOOKINGS */}
+        {/* TOTAL BOOKINGS */}
         <motion.div
           variants={itemVariants}
           className="glass-card p-6 flex flex-col justify-between group hover:border-nexa-mint/20 transition-all duration-300"
         >
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
-              Paid Bookings
+              Total Bookings
             </span>
             <div className="w-10 h-10 rounded-xl bg-blue-500/15 flex items-center justify-center text-blue-400">
               <Calendar className="w-5 h-5" />
@@ -190,10 +202,128 @@ export default function AdminDashboard() {
           </div>
           <div>
             <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
-              {paidBookings.length}
+              {kpis?.totalBookings ?? bookings.length}
             </h3>
             <p className="text-[11px] text-nexa-text-secondary">
-              {unpaidBookings.length} unpaid / pending checkout
+              {kpis?.confirmedPaidBookings ?? paidBookings.length} paid · {unassignedJobs.length} unassigned
+            </p>
+          </div>
+        </motion.div>
+
+        {/* TOTAL WASHES FULFILLED (PROMO VS NON-PROMO) */}
+        <motion.div
+          variants={itemVariants}
+          className="glass-card p-6 flex flex-col justify-between group hover:border-emerald-500/30 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
+              Washes Fulfilled
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center text-emerald-400">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+          </div>
+          <div>
+            <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
+              {kpis?.totalWashesFulfilled ?? 0}
+            </h3>
+            <p className="text-[11px] text-nexa-text-secondary">
+              {kpis?.promoWashesFulfilled ?? 0} promo · {kpis?.nonPromoWashesFulfilled ?? 0} non-promo
+            </p>
+          </div>
+        </motion.div>
+
+        {/* RETURNING CUSTOMERS & REPEAT WASHES */}
+        <motion.div
+          variants={itemVariants}
+          className="glass-card p-6 flex flex-col justify-between group hover:border-cyan-500/30 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
+              Returning Customers
+            </span>
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/15 flex items-center justify-center text-cyan-400">
+              <Repeat className="w-5 h-5" />
+            </div>
+          </div>
+          <div>
+            <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
+              {kpis?.returningCustomersCount ?? 0}
+            </h3>
+            <p className="text-[11px] text-nexa-text-secondary">
+              {kpis?.repeatWashesCount ?? 0} repeat washes · {activeLeads.length} corp leads
+            </p>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* CORE METRIC CARDS (ROW 2: EXCEPTIONS & OPERATIONAL QUEUE) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        {/* CANCELLED / REFUNDED */}
+        <motion.div
+          variants={itemVariants}
+          className="glass-card p-5 flex flex-col justify-between group hover:border-rose-500/30 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
+              Cancelled / Refunded
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">
+              <XCircle className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <h3 className="font-display font-extrabold text-2xl tracking-tight text-nexa-text mb-1">
+              {kpis?.cancelledRefundedCount ?? 0}
+            </h3>
+            <p className="text-[11px] text-nexa-text-secondary">
+              £{(kpis?.cancelledRefundedAmount ?? 0).toFixed(2)} value · {kpis?.refundedBookings ?? 0} refunded
+            </p>
+          </div>
+        </motion.div>
+
+        {/* UNPAID BOOKINGS */}
+        <motion.div
+          variants={itemVariants}
+          className="glass-card p-5 flex flex-col justify-between group hover:border-amber-500/30 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
+              Unpaid Bookings
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-400">
+              <Clock className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <h3 className="font-display font-extrabold text-2xl tracking-tight text-nexa-text mb-1">
+              {kpis?.unpaidBookings ?? unpaidBookings.length}
+            </h3>
+            <p className="text-[11px] text-nexa-text-secondary">
+              £{(kpis?.unpaidBookingsAmount ?? 0).toFixed(2)} awaiting checkout
+            </p>
+          </div>
+        </motion.div>
+
+        {/* FAILED PAYMENTS */}
+        <motion.div
+          variants={itemVariants}
+          className="glass-card p-5 flex flex-col justify-between group hover:border-rose-500/30 transition-all duration-300"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
+              Failed Payments
+            </span>
+            <div className="w-9 h-9 rounded-xl bg-rose-500/15 flex items-center justify-center text-rose-400">
+              <CreditCard className="w-4 h-4" />
+            </div>
+          </div>
+          <div>
+            <h3 className="font-display font-extrabold text-2xl tracking-tight text-nexa-text mb-1">
+              {kpis?.failedPayments ?? failedPaymentBookings.length}
+            </h3>
+            <p className="text-[11px] text-nexa-text-secondary">
+              £{(kpis?.failedPaymentsAmount ?? 0).toFixed(2)} failed payment attempts
             </p>
           </div>
         </motion.div>
@@ -201,45 +331,22 @@ export default function AdminDashboard() {
         {/* UNASSIGNED JOBS */}
         <motion.div
           variants={itemVariants}
-          className="glass-card p-6 flex flex-col justify-between group hover:border-amber-500/30 transition-all duration-300"
+          className="glass-card p-5 flex flex-col justify-between group hover:border-amber-500/30 transition-all duration-300"
         >
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
               Unassigned Jobs
             </span>
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-400">
-              <Clock className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-amber-500/15 flex items-center justify-center text-amber-400">
+              <Building className="w-4 h-4" />
             </div>
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
+            <h3 className="font-display font-extrabold text-2xl tracking-tight text-nexa-text mb-1">
               {unassignedJobs.length}
             </h3>
             <p className="text-[11px] text-nexa-text-secondary">
               Paid bookings awaiting detailer match
-            </p>
-          </div>
-        </motion.div>
-
-        {/* UNPAID / FOLLOW-UP LEADS */}
-        <motion.div
-          variants={itemVariants}
-          className="glass-card p-6 flex flex-col justify-between group hover:border-purple-500/30 transition-all duration-300"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-xs font-bold text-nexa-text-secondary uppercase tracking-widest">
-              Unpaid Follow-ups
-            </span>
-            <div className="w-10 h-10 rounded-xl bg-purple-500/15 flex items-center justify-center text-purple-400">
-              <Building className="w-5 h-5" />
-            </div>
-          </div>
-          <div>
-            <h3 className="font-display font-extrabold text-3xl tracking-tight text-nexa-text mb-1">
-              {unpaidBookings.length}
-            </h3>
-            <p className="text-[11px] text-nexa-text-secondary">
-              {activeLeads.length} corporate leads active
             </p>
           </div>
         </motion.div>

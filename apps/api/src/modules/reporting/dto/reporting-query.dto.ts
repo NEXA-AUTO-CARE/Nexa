@@ -1,6 +1,11 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingStatus, PaymentStatus, ServiceType } from '@nexa/shared';
-import type { ReportDateField, ReportGroupBy } from '@nexa/shared';
+import type {
+  ReportCustomerTypeFilter,
+  ReportDateField,
+  ReportGroupBy,
+  ReportPromoFilter,
+} from '@nexa/shared';
 import { Type } from 'class-transformer';
 import {
   IsDateString,
@@ -65,6 +70,34 @@ export class ReportingQueryDto {
   @IsOptional()
   @IsEnum(ServiceType)
   serviceType?: ServiceType;
+
+  @ApiPropertyOptional({
+    description:
+      'Filter by normalized vehicle category (small_car, family_car, large_suv_van)',
+    example: 'family_car',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  vehicleCategory?: string;
+
+  @ApiPropertyOptional({
+    enum: ['all', 'promo', 'non_promo'],
+    default: 'all',
+    description: 'Filter by promo vs non-promo bookings',
+  })
+  @IsOptional()
+  @IsIn(['all', 'promo', 'non_promo'])
+  promoFilter?: ReportPromoFilter;
+
+  @ApiPropertyOptional({
+    enum: ['all', 'individual', 'corporate'],
+    default: 'all',
+    description: 'Filter by Individual vs Corporate customer segment',
+  })
+  @IsOptional()
+  @IsIn(['all', 'individual', 'corporate'])
+  customerType?: ReportCustomerTypeFilter;
 
   @ApiPropertyOptional({ description: 'Filter by assigned vendor user ID' })
   @IsOptional()
