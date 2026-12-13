@@ -6,5 +6,6 @@ export interface VehicleResponse {
   model: string;
   vehicleType: string;
   colour: string | null;
+  lastCreditWashAt?: string | null;
   createdAt: string;
 }

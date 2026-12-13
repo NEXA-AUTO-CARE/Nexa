@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { Eye, EyeOff } from 'lucide-react'
 import { AuthLayout } from '../components/AuthLayout'
 import { useAuth } from '../contexts/AuthContext'
+import { trackLogin } from '../lib/analytics'
 import { describeError } from '../lib/errors'
 import { Field, btnPrimaryCls, inputCls } from './SignupPage'
 
@@ -39,8 +40,12 @@ export function LoginPage() {
         identifier: normalizeIdentifier(values.identifier),
         password: values.password,
       })
+      trackLogin(user.role)
+      const pendingCode = sessionStorage.getItem('nexa_pending_voucher_code')
       if (user.role === 'admin' || user.role === 'superadmin') {
         navigate('/admin/dashboard', { replace: true })
+      } else if (pendingCode) {
+        navigate(`/redeem?code=${encodeURIComponent(pendingCode)}`, { replace: true })
       } else {
         navigate('/dashboard', { replace: true })
       }

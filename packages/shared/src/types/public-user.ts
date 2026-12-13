@@ -18,5 +18,8 @@ export interface PublicUser {
   createdAt: string;
   stripeAccountId: string | null;
   isActive: boolean;
+  partnerConsent?: boolean;
+  partnerConsentAt?: string | null;
+  referredPartnerId?: string | null;
 }
 

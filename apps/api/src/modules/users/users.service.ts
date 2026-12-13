@@ -143,6 +143,9 @@ export class UsersService {
       createdAt: user.createdOn.toISOString(),
       stripeAccountId: user.stripeAccountId,
       isActive: user.isActive,
+      partnerConsent: user.partnerConsent ?? false,
+      partnerConsentAt: user.partnerConsentAt?.toISOString() ?? null,
+      referredPartnerId: user.referredPartnerId ?? null,
     };
   }
 

@@ -309,6 +309,10 @@ describe('ReportingService', () => {
       newCustomerWashesCount: 1,
       averageRating: 5,
       totalReviews: 1,
+      cardWashesCount: 1,
+      voucherWashesCount: 0,
+      voucherWashValueTotal: 0,
+      voucherVendorPayouts: 0,
     });
 
     expect(result.bookingOutcomes).toEqual([

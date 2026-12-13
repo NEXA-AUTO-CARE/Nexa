@@ -24,6 +24,28 @@ export interface CreateBookingDto {
   postTown?: string | null;
   postcode?: string | null;
   uprn?: string | null;
+  /** Whether to apply an eligible NEXA Care voucher credit to this booking. */
+  useCredits?: boolean;
+}
+
+export interface CreateBatchBookingDto {
+  vehicles: CreateBookingVehicleItemDto[];
+  serviceType?: ServiceType;
+  bookingTime: string; // ISO 8601
+  serviceAddress: string;
+  servicePhone: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  agreedSafeSpace: boolean;
+  agreedDetailsCorrect: boolean;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  addressLine3?: string | null;
+  postTown?: string | null;
+  postcode?: string | null;
+  uprn?: string | null;
+  /** Whether to apply an eligible NEXA Care voucher credit to this booking. */
+  useCredits?: boolean;
 }
 
 export interface CreateBatchBookingDto {

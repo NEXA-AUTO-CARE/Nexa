@@ -100,6 +100,10 @@ export interface ReportingKpiSummary {
   newCustomerWashesCount: number;
   averageRating: number | null;
   totalReviews: number;
+  voucherWashesCount?: number;
+  cardWashesCount?: number;
+  voucherWashValueTotal?: number;
+  voucherVendorPayouts?: number;
 }
 
 export interface DueTodayWashItem {
@@ -262,6 +266,10 @@ export interface BookingReportRow {
   stripePaymentIntentId: string;
   transactionReference: string;
   rating: number | null;
+  paymentMethod?: string;
+  creditsUsed?: number;
+  cardAmount?: string;
+  voucherCreditValue?: string;
 }
 
 export interface ReportingAnalyticsResponse {

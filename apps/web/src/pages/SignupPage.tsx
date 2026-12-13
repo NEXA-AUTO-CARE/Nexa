@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { AuthLayout } from '../components/AuthLayout'
 import { useAuth } from '../contexts/AuthContext'
+import { trackSignUpStarted } from '../lib/analytics'
 import { describeError } from '../lib/errors'
 
 const PHONE_RX = /^\+?[1-9]\d{6,14}$/
@@ -93,6 +94,7 @@ export function SignupPage() {
         displayName: values.displayName?.trim() || undefined,
       })
       const identifier = values.otpChannel === 'email' ? email! : phoneNumber!
+      trackSignUpStarted(values.otpChannel)
       navigate('/verify-otp', { state: { identifier } })
     } catch (err) {
       setServerError(describeError(err))

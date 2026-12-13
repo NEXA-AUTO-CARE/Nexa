@@ -63,6 +63,15 @@ export class User extends AuditEntity {
   })
   stripeAccountId: string | null;
 
+  @Column({ type: 'boolean', default: false, name: 'partner_consent' })
+  partnerConsent: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true, name: 'partner_consent_at' })
+  partnerConsentAt: Date | null;
+
+  @Column({ type: 'uuid', nullable: true, name: 'referred_partner_id' })
+  referredPartnerId: string | null;
+
   @OneToMany(() => Vehicle, (v) => v.owner)
   vehicles: Vehicle[];
 

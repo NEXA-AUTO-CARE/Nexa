@@ -18,6 +18,7 @@ import {
   Users,
   Store,
   BarChart3,
+  Ticket,
 } from 'lucide-react'
 
 export default function AdminLayout() {
@@ -84,6 +85,12 @@ export default function AdminLayout() {
       path: '/admin/promotions',
       icon: Megaphone,
       desc: 'Campaigns & broadcasts',
+    },
+    {
+      name: 'NEXA Care Vouchers',
+      path: '/admin/vouchers',
+      icon: Ticket,
+      desc: 'Partners, QR batches & reports',
     },
     {
       name: 'Users',

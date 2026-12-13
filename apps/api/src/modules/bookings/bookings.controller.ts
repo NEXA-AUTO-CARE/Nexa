@@ -11,6 +11,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { ArrayMinSize, IsArray, IsUUID } from 'class-validator';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -34,6 +35,13 @@ import {
 import { CreateReviewDto } from './dto/create-review.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 import { UpdateCustomerBookingDto } from './dto/update-booking.dto';
+
+class ConfirmWithCreditsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsUUID('all', { each: true })
+  bookingIds: string[];
+}
 
 @ApiTags('bookings')
 @ApiBearerAuth('jwt')
@@ -63,6 +71,23 @@ export class BookingsController {
     @Body() dto: CreateBatchBookingDto,
   ): Promise<BookingResponse[]> {
     const list = await this.bookings.createBatch(user.userId, dto);
+    return list.map((b) => this.bookings.toResponse(b));
+  }
+
+  @Post('confirm-with-credits')
+  @ApiOperation({
+    summary:
+      'Confirm pending booking(s) using NEXA Care voucher credits (£0 card)',
+  })
+  @ApiOkResponse({ description: 'Confirmed bookings paid by voucher credits' })
+  async confirmWithCredits(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ConfirmWithCreditsDto,
+  ): Promise<BookingResponse[]> {
+    const list = await this.bookings.confirmBookingsWithCredits(
+      user.userId,
+      dto.bookingIds,
+    );
     return list.map((b) => this.bookings.toResponse(b));
   }
 

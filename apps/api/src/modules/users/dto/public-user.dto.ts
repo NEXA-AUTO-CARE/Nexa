@@ -48,4 +48,13 @@ export class PublicUserDto implements PublicUser {
 
   @ApiProperty({ example: true })
   isActive: boolean;
+
+  @ApiProperty({ example: false, required: false })
+  partnerConsent?: boolean;
+
+  @ApiProperty({ example: null, nullable: true, required: false })
+  partnerConsentAt?: string | null;
+
+  @ApiProperty({ example: null, nullable: true, required: false })
+  referredPartnerId?: string | null;
 }

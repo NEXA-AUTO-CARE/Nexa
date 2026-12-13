@@ -1,7 +1,8 @@
-import { BookingStatus, ServiceType, PaymentStatus } from '@nexa/shared';
+import { BookingPaymentMethod, BookingStatus, ServiceType, PaymentStatus } from '@nexa/shared';
 import {
   Column,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -148,4 +149,53 @@ export class Booking extends AuditEntity {
 
   @Column({ type: 'varchar', length: 50, nullable: true, name: 'uprn' })
   uprn: string | null;
+
+  /* ---- NEXA Care Voucher & Visit tracking ---- */
+  @Index('idx_bookings_visit_id')
+  @Column({ type: 'uuid', nullable: true, name: 'visit_id' })
+  visitId: string | null;
+
+  @Column({ type: 'int', nullable: true, name: 'visit_slot_minutes' })
+  visitSlotMinutes: number | null;
+
+  @Column({
+    type: 'varchar',
+    length: 20,
+    default: BookingPaymentMethod.CARD,
+    name: 'payment_method',
+  })
+  paymentMethod: BookingPaymentMethod;
+
+  @Column({ type: 'int', default: 0, name: 'credits_used' })
+  creditsUsed: number;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: '0.00',
+    name: 'card_amount',
+  })
+  cardAmount: string;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: '0.00',
+    name: 'voucher_credit_value',
+  })
+  voucherCreditValue: string;
+
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: '0.00',
+    name: 'size_tier_difference_amount',
+  })
+  sizeTierDifferenceAmount: string;
+
+  @Column({ type: 'uuid', nullable: true, name: 'voucher_id' })
+  voucherId: string | null;
 }

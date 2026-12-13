@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { Check, Clock, User, MapPin, Camera, Star, XCircle, Edit, X } from "lucide-react";
 import { api } from "../lib/api-client";
+import { trackBookingCancelled } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 import { useSettings } from "../contexts/SettingsContext";
 const STEP_ORDER: BookingStatus[] = [
@@ -52,7 +53,10 @@ const BookingStatusPage = () => {
 
   const currentIndex = booking ? STEP_ORDER.indexOf(booking.status as BookingStatus) : -1;
   const cancelled = booking?.status === BookingStatus.CANCELLED;
-  const canCancel = booking?.status === BookingStatus.BOOKED || booking?.status === BookingStatus.ACCEPTED;
+  const canCancel =
+    booking?.status === BookingStatus.BOOKED ||
+    booking?.status === BookingStatus.ASSIGNED ||
+    booking?.status === BookingStatus.ACCEPTED;
   const canEdit = booking?.status === BookingStatus.BOOKED || booking?.status === BookingStatus.ACCEPTED;
 
   const queryClient = useQueryClient();
@@ -109,8 +113,13 @@ const BookingStatusPage = () => {
     setCancelError(null);
     try {
       await api.delete(`/bookings/${booking.bookingId}`);
+      trackBookingCancelled(booking.bookingId, parseFloat(booking.price || "0") || 0);
       setShowCancelConfirm(false);
-      queryClient.invalidateQueries({ queryKey: ["booking", id] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["booking", id] }),
+        queryClient.invalidateQueries({ queryKey: ["bookings"] }),
+        queryClient.invalidateQueries({ queryKey: ["vouchers"] }),
+      ]);
     } catch (err) {
       setCancelError(describeError(err));
     } finally {
@@ -244,11 +253,15 @@ const BookingStatusPage = () => {
             <div className="space-y-0.5">
               <p className="text-xs text-muted-foreground">Payment Status</p>
               <p className="text-sm font-semibold">
-                {booking.paymentStatus === 'captured'
-                  ? `Paid in Full · £${booking.price}`
-                  : booking.paymentStatus === 'refunded'
-                  ? `Refunded · £${booking.price}`
-                  : `Payment Pending · £${booking.price}`}
+                {booking.paymentMethod === 'credit' && booking.paymentStatus === 'captured'
+                  ? 'Covered by 1 NEXA Care Credit (£0.00)'
+                  : booking.paymentMethod === 'split' && booking.paymentStatus === 'captured'
+                    ? `1 Credit + £${booking.price} Paid`
+                    : booking.paymentStatus === 'captured'
+                      ? `Paid in Full · £${booking.price}`
+                      : booking.paymentStatus === 'refunded'
+                        ? `Refunded · £${booking.price}`
+                        : `Payment Pending · £${booking.price}`}
               </p>
             </div>
 

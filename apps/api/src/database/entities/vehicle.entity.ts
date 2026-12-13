@@ -43,6 +43,9 @@ export class Vehicle extends AuditEntity {
   @Column({ type: 'varchar', length: 30, nullable: true })
   colour: string | null;
 
+  @Column({ type: 'timestamptz', nullable: true, name: 'last_credit_wash_at' })
+  lastCreditWashAt: Date | null;
+
   @OneToMany(() => Booking, (b) => b.vehicle)
   bookings: Booking[];
 }

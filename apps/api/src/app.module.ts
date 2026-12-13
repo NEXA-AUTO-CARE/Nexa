@@ -2,6 +2,7 @@ import { Module, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuditModule } from './common/audit';
@@ -25,6 +26,7 @@ import { PromotionsModule } from './modules/promotions/promotions.module';
 import { VendorsModule } from './modules/vendors/vendors.module';
 import { PostcodesModule } from './modules/postcodes/postcodes.module';
 import { ReportingModule } from './modules/reporting/reporting.module';
+import { VouchersModule } from './modules/vouchers/vouchers.module';
 import { OtelLogger } from './common/logger/otel.logger';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -40,6 +42,7 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
       envFilePath: ['.env', '../../.env'],
     }),
     EventEmitterModule.forRoot(),
+    ScheduleModule.forRoot(),
     DatabaseModule,
     AuditModule,
     RolesModule,
@@ -57,6 +60,7 @@ import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
     VendorsModule,
     PostcodesModule,
     ReportingModule,
+    VouchersModule,
   ],
 
   controllers: [AppController],

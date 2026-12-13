@@ -3,6 +3,7 @@ import type { PaymentStatus } from '../../enums/payment-status.enum.js';
 export interface CreatePaymentIntentDto {
   bookingId?: string;
   bookingIds?: string[];
+  useCredits?: boolean;
 }
 
 export interface PaymentResponse {

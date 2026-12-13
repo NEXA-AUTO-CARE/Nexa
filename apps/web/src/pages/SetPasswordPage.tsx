@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Eye, EyeOff } from 'lucide-react'
 import { AuthLayout } from '../components/AuthLayout'
 import { useAuth } from '../contexts/AuthContext'
+import { isAdminRole, trackSignUpCompleted } from '../lib/analytics'
 import { describeError } from '../lib/errors'
 import { Field, btnPrimaryCls, inputCls } from './SignupPage'
 
@@ -47,8 +48,14 @@ export function SetPasswordPage() {
     setServerError(null)
     try {
       const user = await setPassword({ setupToken, password })
+      if (!isAdminRole(user.role)) {
+        trackSignUpCompleted()
+      }
+      const pendingCode = sessionStorage.getItem('nexa_pending_voucher_code')
       if (user.role === 'admin' || user.role === 'superadmin') {
         navigate('/admin/dashboard', { replace: true })
+      } else if (pendingCode) {
+        navigate(`/redeem?code=${encodeURIComponent(pendingCode)}`, { replace: true })
       } else {
         navigate('/dashboard', { replace: true })
       }

@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { motion } from "framer-motion";
 import { Star, Send } from "lucide-react";
 import { api } from "../lib/api-client";
+import { trackReviewSubmitted } from "../lib/analytics";
 import { describeError } from "../lib/errors";
 
 const ReviewPage = () => {
@@ -24,6 +25,9 @@ const ReviewPage = () => {
         rating,
         comment: review.trim() || null,
       });
+      if (bookingId) {
+        trackReviewSubmitted(bookingId, rating);
+      }
       toast({
         title: "Thanks for your feedback!",
         description: "Your review has been recorded.",
