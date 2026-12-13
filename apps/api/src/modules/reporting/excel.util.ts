@@ -339,10 +339,6 @@ export async function buildBookingsExcelBuffer(
       value: analytics.kpis.nonPromoWashesFulfilled,
     },
     {
-      label: 'Promo Washes Pending',
-      value: analytics.kpis.promoWashesPending,
-    },
-    {
       label: 'Promo Revenue (£)',
       value: analytics.kpis.promoRevenue,
       fmt: '£#,##0.00',

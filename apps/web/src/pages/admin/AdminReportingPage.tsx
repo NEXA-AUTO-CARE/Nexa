@@ -1033,8 +1033,8 @@ export default function AdminReportingPage() {
                     {formatGbp(kpis.promoRevenue)}
                   </div>
                   <p className="text-[11px] text-nexa-text-secondary mt-1">
-                    {kpis.promoBookingsCount} promo ({kpis.promoWashesPending} pending) · Non-promo{' '}
-                    {formatGbp(kpis.nonPromoRevenue)}
+                    {kpis.promoWashesFulfilled} fulfilled · Non-promo {formatGbp(kpis.nonPromoRevenue)} (
+                    {kpis.nonPromoWashesFulfilled} fulfilled)
                   </p>
                 </div>
               </div>
@@ -1756,33 +1756,6 @@ export default function AdminReportingPage() {
                         </table>
                       </div>
 
-                      <div className="pt-3 space-y-3">
-                        <h3 className="font-display font-bold text-sm text-nexa-text flex items-center gap-2">
-                          <Tag className="w-4 h-4 text-amber-400" />
-                          Promo Bookings Lifecycle
-                        </h3>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                          {data.promoStatusBreakdown.map((ps) => (
-                            <div
-                              key={ps.key}
-                              className="p-3.5 rounded-xl bg-nexa-bg-deep/40 border border-nexa-border-subtle space-y-1"
-                            >
-                              <span className="block text-[10px] uppercase font-bold tracking-wider text-nexa-text-secondary">
-                                {ps.label}
-                              </span>
-                              <span className="block font-display font-extrabold text-xl text-nexa-text">
-                                {ps.count}
-                              </span>
-                              <span className="block text-[11px] text-nexa-text-secondary">
-                                {ps.washesPending > 0
-                                  ? `${ps.washesPending} pending · `
-                                  : ''}
-                                {formatGbp(ps.revenue)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
                     </div>
 
                     <div className="space-y-3">
