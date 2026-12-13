@@ -37,6 +37,8 @@ interface Booking {
   serviceType: string
   bookingTime: string
   serviceAddress: string
+  servicePhone?: string
+  addons?: { addonId: string; name: string; price: string }[]
   price: string
   status: string
   paymentStatus: string

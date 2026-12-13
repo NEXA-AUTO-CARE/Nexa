@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { normalizeIdentifier } from '@nexa/shared'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { Eye, EyeOff } from 'lucide-react'
 import { AuthLayout } from '../components/AuthLayout'
@@ -21,6 +21,12 @@ type FormValues = z.infer<typeof schema>
 export function LoginPage() {
   const { login } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const fromLocation = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from
+  const fromPath =
+    fromLocation?.pathname && fromLocation.pathname.startsWith('/') && !fromLocation.pathname.startsWith('//')
+      ? `${fromLocation.pathname}${fromLocation.search ?? ''}`
+      : null
   const [serverError, setServerError] = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
 
@@ -43,9 +49,28 @@ export function LoginPage() {
       trackLogin(user.role)
       const pendingCode = sessionStorage.getItem('nexa_pending_voucher_code')
       const normalizedRole = user.role?.toLowerCase()
-      if (normalizedRole === 'admin' || normalizedRole === 'superadmin' || normalizedRole === 'super_admin') {
+      const isAdminRole =
+        normalizedRole === 'admin' || normalizedRole === 'superadmin' || normalizedRole === 'super_admin'
+      const isVendorRole = normalizedRole === 'vendor'
+
+      if (fromPath) {
+        if (isAdminRole && fromPath.startsWith('/admin')) {
+          navigate(fromPath, { replace: true })
+          return
+        }
+        if (isVendorRole && fromPath.startsWith('/vendor')) {
+          navigate(fromPath, { replace: true })
+          return
+        }
+        if (!isAdminRole && !isVendorRole && !fromPath.startsWith('/admin') && !fromPath.startsWith('/vendor')) {
+          navigate(fromPath, { replace: true })
+          return
+        }
+      }
+
+      if (isAdminRole) {
         navigate('/admin/dashboard', { replace: true })
-      } else if (normalizedRole === 'vendor') {
+      } else if (isVendorRole) {
         navigate('/vendor/dashboard', { replace: true })
       } else if (pendingCode) {
         navigate(`/redeem?code=${encodeURIComponent(pendingCode)}`, { replace: true })
