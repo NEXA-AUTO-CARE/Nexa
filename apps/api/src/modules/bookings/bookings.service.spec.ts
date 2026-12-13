@@ -17,6 +17,7 @@ import { BookingsService } from './bookings.service';
 import {
   BookingCancelledEvent,
   BookingCreatedEvent,
+  BookingPaymentLinkEvent,
   BookingStatusChangedEvent,
 } from './events/booking.events';
 import { SettingsService } from '../settings/settings.service';
@@ -532,6 +533,252 @@ describe('BookingsService', () => {
       expect(errors.some((e: any) => e.property === 'businessPhone')).toBe(
         false,
       );
+    });
+  });
+
+  describe('Granular Blocked Time Slots', () => {
+    it('should reject a booking on an individually blocked time slot while allowing open slots on the same day', async () => {
+      vehicleRepo.findOne.mockResolvedValue({
+        vehicleId: 'v1',
+        ownerId: 'u1',
+        vehicleType: 'small_car',
+      });
+      const baseDate = new Date(Date.now() + 72 * 60 * 60 * 1000);
+      const dateKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/London',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(baseDate);
+      const blockedTime = new Date(`${dateKey}T13:00:00.000Z`);
+      const openTime = new Date(`${dateKey}T09:00:00.000Z`);
+
+      const blockedHour = Number(
+        new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Europe/London',
+          hour: '2-digit',
+          hour12: false,
+        }).format(blockedTime),
+      ) % 24;
+
+      settingsService.findOne.mockImplementation(async (key: string) =>
+        key === 'blocked_booking_slots'
+          ? {
+              key,
+              value: JSON.stringify([
+                {
+                  date: dateKey,
+                  slotKey: 'afternoon',
+                  hour: blockedHour,
+                  reason: 'Van maintenance',
+                },
+              ]),
+            }
+          : null,
+      );
+
+      await expect(
+        service.create('u1', {
+          vehicleId: 'v1',
+          serviceType: ServiceType.BASIC,
+          bookingTime: blockedTime.toISOString(),
+          serviceAddress: '123 Test St',
+          servicePhone: '+447700900000',
+          agreedSafeSpace: true,
+          agreedDetailsCorrect: true,
+        }),
+      ).rejects.toThrow(/time slot is unavailable/i);
+
+      bookingRepo.create.mockImplementation((input: any) => ({
+        ...input,
+        bookingId: 'b-open',
+        createdOn: new Date(),
+      }));
+      bookingRepo.save.mockImplementation(async (b: any) => b);
+      bookingRepo.findOne.mockResolvedValue({
+        bookingId: 'b-open',
+        vehicleId: 'v1',
+        serviceType: ServiceType.BASIC,
+        bookingTime: openTime,
+        serviceAddress: '123 Test St',
+        price: '40.00',
+        status: BookingStatus.BOOKED,
+        createdOn: new Date(),
+      });
+
+      const allowed = await service.create('u1', {
+        vehicleId: 'v1',
+        serviceType: ServiceType.BASIC,
+        bookingTime: openTime.toISOString(),
+        serviceAddress: '123 Test St',
+        servicePhone: '+447700900000',
+        agreedSafeSpace: true,
+        agreedDetailsCorrect: true,
+      });
+      expect(allowed.bookingId).toBe('b-open');
+    });
+  });
+
+  describe('Vendor Completion Confirmation Gate', () => {
+    it('should block adminUpdateStatus to COMPLETED when vendor has not confirmed', async () => {
+      bookingRepo.findOne.mockResolvedValue({
+        bookingId: 'b1',
+        vendorId: 'vend-1',
+        status: BookingStatus.IN_PROGRESS,
+        vendorConfirmedAt: null,
+      });
+
+      await expect(
+        service.adminUpdateStatus('b1', BookingStatus.COMPLETED),
+      ).rejects.toThrow(/vendor confirms completion/i);
+    });
+
+    it('should allow adminUpdateStatus to COMPLETED when vendorConfirmedAt is present', async () => {
+      const confirmedBooking = {
+        bookingId: 'b1',
+        vendorId: 'vend-1',
+        status: BookingStatus.IN_PROGRESS,
+        vendorConfirmedAt: new Date(),
+        bookingTime: new Date(),
+        createdOn: new Date(),
+      };
+      bookingRepo.findOne.mockResolvedValue(confirmedBooking);
+      bookingRepo.save.mockResolvedValue({
+        ...confirmedBooking,
+        status: BookingStatus.COMPLETED,
+      });
+
+      const updated = await service.adminUpdateStatus(
+        'b1',
+        BookingStatus.COMPLETED,
+      );
+      expect(updated.status).toBe(BookingStatus.COMPLETED);
+    });
+
+    it('should allow assigned vendor to confirm completion and set vendorConfirmedAt', async () => {
+      const assigned = {
+        bookingId: 'b1',
+        userId: 'cust-1',
+        vendorId: 'vend-1',
+        status: BookingStatus.IN_PROGRESS,
+        creditsUsed: 0,
+        bookingTime: new Date(),
+        createdOn: new Date(),
+      };
+      bookingRepo.findOne.mockResolvedValue(assigned);
+      bookingRepo.save.mockImplementation(async (b: any) => b);
+
+      const result = await service.vendorConfirmCompletion(
+        'b1',
+        'vend-1',
+        'All cleaned',
+      );
+      expect(result.status).toBe(BookingStatus.COMPLETED);
+      expect(result.vendorConfirmedAt).toBeInstanceOf(Date);
+      expect(result.vendorConfirmedBy).toBe('vend-1');
+      expect(result.vendorCompletionNotes).toBe('All cleaned');
+      expect(events.emit).toHaveBeenCalledWith(
+        BookingStatusChangedEvent.EVENT_NAME,
+        expect.any(BookingStatusChangedEvent),
+      );
+    });
+
+    it('should forbid a different vendor from confirming completion', async () => {
+      bookingRepo.findOne.mockResolvedValue({
+        bookingId: 'b1',
+        vendorId: 'vend-1',
+        status: BookingStatus.IN_PROGRESS,
+      });
+
+      await expect(
+        service.vendorConfirmCompletion('b1', 'vend-other'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
+  describe('Customer and Admin Rebooking', () => {
+    it('should create an admin rebook with structured address and emit BookingPaymentLinkEvent', async () => {
+      const prevTime = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      const sourceBooking = {
+        bookingId: 'b-prev',
+        userId: 'cust-1',
+        vehicleId: 'v1',
+        serviceType: ServiceType.BASIC,
+        bookingTime: prevTime,
+        serviceAddress: '10 Union Street, Aberdeen',
+        servicePhone: '+447700900111',
+        latitude: '57.1497',
+        longitude: '-2.0943',
+        addressLine1: '10 Union Street',
+        postTown: 'ABERDEEN',
+        postcode: 'AB10 1AB',
+        uprn: '12345',
+        addons: [{ addonId: 'a1', name: 'Tyre Shine', price: '5.00' }],
+        agreedSafeSpace: true,
+        agreedDetailsCorrect: true,
+      };
+      const newBookingTime = new Date(Date.now() + 72 * 60 * 60 * 1000);
+
+      bookingRepo.findOne.mockImplementation(async ({ where }: any) => {
+        if (where.bookingId === 'b-prev') return sourceBooking;
+        return {
+          ...sourceBooking,
+          bookingId: 'b-new',
+          bookingReference: 'BKG-NEW1',
+          bookingTime: newBookingTime,
+          price: '45.00',
+          status: BookingStatus.BOOKED,
+          createdOn: new Date(),
+        };
+      });
+      vehicleRepo.findOne.mockResolvedValue({
+        vehicleId: 'v1',
+        ownerId: 'cust-1',
+        vehicleType: 'small_car',
+      });
+      addonRepo.find.mockResolvedValue([
+        { addonId: 'a1', name: 'Tyre Shine', price: '5.00', isActive: true },
+      ]);
+      bookingRepo.create.mockImplementation((input: any) => input);
+      bookingRepo.save.mockImplementation(async (b: any) => ({
+        ...b,
+        bookingId: 'b-new',
+      }));
+
+      const created = await service.adminRebookFromBooking('b-prev', {
+        bookingTime: newBookingTime.toISOString(),
+        sendPaymentLink: true,
+      });
+
+      expect(created.bookingId).toBe('b-new');
+      expect(bookingRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          postcode: 'AB10 1AB',
+          postTown: 'ABERDEEN',
+          addressLine1: '10 Union Street',
+        }),
+      );
+      expect(events.emit).toHaveBeenCalledWith(
+        BookingPaymentLinkEvent.EVENT_NAME,
+        expect.any(BookingPaymentLinkEvent),
+      );
+    });
+
+    it('should reject customer rebook within 48 hours', async () => {
+      bookingRepo.findOne.mockResolvedValue({
+        bookingId: 'b-prev',
+        userId: 'cust-1',
+        vehicleId: 'v1',
+        serviceType: ServiceType.BASIC,
+        serviceAddress: '10 Union Street',
+        agreedSafeSpace: true,
+        agreedDetailsCorrect: true,
+      });
+      const tooSoon = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+
+      await expect(
+        service.rebook('b-prev', 'cust-1', { bookingTime: tooSoon }),
+      ).rejects.toThrow(/48 hours in advance/i);
     });
   });
 });

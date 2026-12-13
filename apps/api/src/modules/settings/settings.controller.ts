@@ -8,8 +8,11 @@ import { SettingsService } from './settings.service';
 import type { SystemSettingResponse, SaveSystemSettingDto } from '@nexa/shared';
 import {
   BLOCKED_BOOKING_DATES_KEY,
+  BLOCKED_BOOKING_SLOTS_KEY,
   parseBlockedBookingDates,
+  parseBlockedBookingSlots,
   serializeBlockedBookingDates,
+  serializeBlockedBookingSlots,
 } from '@nexa/shared';
 
 @ApiTags('settings')
@@ -51,7 +54,9 @@ export class SettingsController {
     const value =
       key === BLOCKED_BOOKING_DATES_KEY
         ? serializeBlockedBookingDates(parseBlockedBookingDates(dto.value))
-        : dto.value;
+        : key === BLOCKED_BOOKING_SLOTS_KEY
+          ? serializeBlockedBookingSlots(parseBlockedBookingSlots(dto.value))
+          : dto.value;
     const saved = await this.settingsService.saveSetting(key, value);
     return {
       key: saved.key,

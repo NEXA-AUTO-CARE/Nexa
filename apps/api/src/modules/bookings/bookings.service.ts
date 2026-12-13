@@ -16,9 +16,13 @@ import {
   BOOKING_FEE,
   PaymentStatus,
   BLOCKED_BOOKING_DATES_KEY,
+  BLOCKED_BOOKING_SLOTS_KEY,
   findBlockedDate,
+  findBlockedSlot,
   parseBlockedBookingDates,
+  parseBlockedBookingSlots,
   toBusinessDateKey,
+  toBusinessHour,
 } from '@nexa/shared';
 import type { BookingResponse } from '@nexa/shared';
 import { DataSource, In, Repository } from 'typeorm';
@@ -30,8 +34,10 @@ import {
   Review,
 } from '../../database/entities';
 import {
+  AdminRebookDto,
   CreateBatchBookingDto,
   CreateBookingDto,
+  RebookDto,
 } from './dto/create-booking.dto';
 import { CreateReviewDto } from './dto/create-review.dto';
 import {
@@ -41,6 +47,7 @@ import {
 import {
   BookingCancelledEvent,
   BookingCreatedEvent,
+  BookingPaymentLinkEvent,
   BookingStatusChangedEvent,
 } from './events/booking.events';
 import { SettingsService } from '../settings/settings.service';
@@ -151,18 +158,36 @@ export class BookingsService {
     return Number.isNaN(parsed) ? 0.0 : parsed;
   }
 
-  /** Reject bookings that fall on an admin-blocked day (Europe/London calendar day). */
+  /**
+   * Reject bookings that fall on an admin-blocked day or blocked time slot
+   * (Europe/London calendar day & hour).
+   */
   async assertBookingDateNotBlocked(bookingTime: Date): Promise<void> {
-    const setting = await this.settingsService.findOne(
-      BLOCKED_BOOKING_DATES_KEY,
+    const dateKey = toBusinessDateKey(bookingTime);
+    const [dateSetting, slotSetting] = await Promise.all([
+      this.settingsService.findOne(BLOCKED_BOOKING_DATES_KEY),
+      this.settingsService.findOne(BLOCKED_BOOKING_SLOTS_KEY),
+    ]);
+
+    const blockedDay = findBlockedDate(
+      dateKey,
+      parseBlockedBookingDates(dateSetting?.value),
     );
-    const blocked = findBlockedDate(
-      toBusinessDateKey(bookingTime),
-      parseBlockedBookingDates(setting?.value),
-    );
-    if (blocked) {
+    if (blockedDay) {
       throw new BadRequestException(
         'Bookings are not available on the selected date. Please choose another day.',
+      );
+    }
+
+    const hour = toBusinessHour(bookingTime);
+    const blockedSlot = findBlockedSlot(
+      dateKey,
+      hour,
+      parseBlockedBookingSlots(slotSetting?.value),
+    );
+    if (blockedSlot) {
+      throw new BadRequestException(
+        'The selected time slot is unavailable. Please choose another time or day.',
       );
     }
   }
@@ -934,31 +959,253 @@ export class BookingsService {
    * Re-book a wash for a vehicle the customer has booked before, reusing the
    * prior vehicle, address, service and add-ons. Consent carries over (the
    * customer already agreed on the original booking). Price is recomputed from
-   * the vehicle's current category.
+   * the vehicle's current category and active add-ons.
    */
   async rebook(
     previousBookingId: string,
     userId: string,
-    bookingTime?: string,
+    bookingTimeOrDto?: string | RebookDto,
   ): Promise<Booking> {
     const previous = await this.verifyMyBooking(previousBookingId, userId);
+    const dto: RebookDto =
+      typeof bookingTimeOrDto === 'string'
+        ? { bookingTime: bookingTimeOrDto }
+        : (bookingTimeOrDto ?? {});
 
-    const vehicle = await this.vehicleRepo.findOne({
-      where: { vehicleId: previous.vehicleId, ownerId: userId },
+    const when = dto.bookingTime
+      ? new Date(dto.bookingTime)
+      : new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+    return this.createRebookFromSource({
+      targetUserId: userId,
+      vehicleId: previous.vehicleId,
+      serviceType: previous.serviceType,
+      bookingTime: when,
+      serviceAddress: dto.serviceAddress?.trim() || previous.serviceAddress,
+      servicePhone:
+        dto.servicePhone !== undefined
+          ? dto.servicePhone.trim()
+          : previous.servicePhone,
+      latitude: previous.latitude ? parseFloat(previous.latitude) : null,
+      longitude: previous.longitude ? parseFloat(previous.longitude) : null,
+      addressLine1: previous.addressLine1,
+      addressLine2: previous.addressLine2,
+      addressLine3: previous.addressLine3,
+      postTown: previous.postTown,
+      postcode: previous.postcode,
+      uprn: previous.uprn,
+      addonIds:
+        dto.addonIds ??
+        (previous.addons ?? []).map((a) => a.addonId).filter(Boolean),
+      fallbackAddons: previous.addons ?? [],
+      agreedSafeSpace: previous.agreedSafeSpace,
+      agreedDetailsCorrect: previous.agreedDetailsCorrect,
+      enforce48Hours: true,
+      enforceBlockedSlot: true,
+      sendPaymentLink: false,
     });
-    if (!vehicle) {
+  }
+
+  /**
+   * Admin: rebook on behalf of a customer using a previous booking as template.
+   */
+  async adminRebookFromBooking(
+    previousBookingId: string,
+    dto: AdminRebookDto,
+  ): Promise<Booking> {
+    const previous = await this.findByIdWithRelations(previousBookingId);
+    const when = new Date(dto.bookingTime);
+
+    return this.createRebookFromSource({
+      targetUserId: previous.userId,
+      vehicleId: dto.vehicleId ?? previous.vehicleId,
+      serviceType: previous.serviceType,
+      bookingTime: when,
+      serviceAddress: dto.serviceAddress?.trim() || previous.serviceAddress,
+      servicePhone:
+        dto.servicePhone !== undefined
+          ? dto.servicePhone.trim()
+          : previous.servicePhone,
+      latitude:
+        dto.latitude !== undefined
+          ? dto.latitude
+          : previous.latitude
+            ? parseFloat(previous.latitude)
+            : null,
+      longitude:
+        dto.longitude !== undefined
+          ? dto.longitude
+          : previous.longitude
+            ? parseFloat(previous.longitude)
+            : null,
+      addressLine1:
+        dto.addressLine1 !== undefined
+          ? dto.addressLine1
+          : previous.addressLine1,
+      addressLine2:
+        dto.addressLine2 !== undefined
+          ? dto.addressLine2
+          : previous.addressLine2,
+      addressLine3:
+        dto.addressLine3 !== undefined
+          ? dto.addressLine3
+          : previous.addressLine3,
+      postTown: dto.postTown !== undefined ? dto.postTown : previous.postTown,
+      postcode: dto.postcode !== undefined ? dto.postcode : previous.postcode,
+      uprn: dto.uprn !== undefined ? dto.uprn : previous.uprn,
+      addonIds:
+        dto.addonIds ??
+        (previous.addons ?? []).map((a) => a.addonId).filter(Boolean),
+      fallbackAddons: dto.addonIds ? [] : (previous.addons ?? []),
+      agreedSafeSpace: true,
+      agreedDetailsCorrect: true,
+      enforce48Hours: false,
+      enforceBlockedSlot: !dto.bypassBlockedCheck,
+      sendPaymentLink: dto.sendPaymentLink !== false,
+    });
+  }
+
+  /**
+   * Admin: rebook/book on behalf of a customer from their profile, falling back to
+   * their most recent booking for address/phone defaults when omitted.
+   */
+  async adminRebookForUser(
+    userId: string,
+    dto: AdminRebookDto,
+  ): Promise<Booking> {
+    const userBookings = await this.findAllByUser(userId);
+    const latest = userBookings[0];
+
+    const targetVehicleId = dto.vehicleId ?? latest?.vehicleId;
+    if (!targetVehicleId) {
       throw new BadRequestException(
-        'The vehicle for this booking no longer exists',
+        'Please select a vehicle for this customer booking',
       );
     }
 
-    const when = bookingTime
-      ? new Date(bookingTime)
-      : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const serviceAddress =
+      dto.serviceAddress?.trim() || latest?.serviceAddress?.trim();
+    if (!serviceAddress) {
+      throw new BadRequestException(
+        'Please provide a service address for this booking',
+      );
+    }
 
-    await this.assertBookingDateNotBlocked(when);
+    return this.createRebookFromSource({
+      targetUserId: userId,
+      vehicleId: targetVehicleId,
+      serviceType: latest?.serviceType ?? ServiceType.BASIC,
+      bookingTime: new Date(dto.bookingTime),
+      serviceAddress,
+      servicePhone:
+        dto.servicePhone !== undefined
+          ? dto.servicePhone.trim()
+          : (latest?.servicePhone ?? null),
+      latitude:
+        dto.latitude !== undefined
+          ? dto.latitude
+          : latest?.latitude
+            ? parseFloat(latest.latitude)
+            : null,
+      longitude:
+        dto.longitude !== undefined
+          ? dto.longitude
+          : latest?.longitude
+            ? parseFloat(latest.longitude)
+            : null,
+      addressLine1:
+        dto.addressLine1 !== undefined
+          ? dto.addressLine1
+          : (latest?.addressLine1 ?? null),
+      addressLine2:
+        dto.addressLine2 !== undefined
+          ? dto.addressLine2
+          : (latest?.addressLine2 ?? null),
+      addressLine3:
+        dto.addressLine3 !== undefined
+          ? dto.addressLine3
+          : (latest?.addressLine3 ?? null),
+      postTown:
+        dto.postTown !== undefined ? dto.postTown : (latest?.postTown ?? null),
+      postcode:
+        dto.postcode !== undefined ? dto.postcode : (latest?.postcode ?? null),
+      uprn: dto.uprn !== undefined ? dto.uprn : (latest?.uprn ?? null),
+      addonIds:
+        dto.addonIds ??
+        (latest?.addons ?? []).map((a) => a.addonId).filter(Boolean),
+      fallbackAddons: dto.addonIds ? [] : (latest?.addons ?? []),
+      agreedSafeSpace: true,
+      agreedDetailsCorrect: true,
+      enforce48Hours: false,
+      enforceBlockedSlot: !dto.bypassBlockedCheck,
+      sendPaymentLink: dto.sendPaymentLink !== false,
+    });
+  }
 
-    const addonsTotal = (previous.addons ?? []).reduce(
+  private async createRebookFromSource(params: {
+    targetUserId: string;
+    vehicleId: string;
+    serviceType: ServiceType;
+    bookingTime: Date;
+    serviceAddress: string;
+    servicePhone: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    addressLine1: string | null;
+    addressLine2: string | null;
+    addressLine3: string | null;
+    postTown: string | null;
+    postcode: string | null;
+    uprn: string | null;
+    addonIds: string[];
+    fallbackAddons: { addonId: string; name: string; price: string }[];
+    agreedSafeSpace: boolean;
+    agreedDetailsCorrect: boolean;
+    enforce48Hours: boolean;
+    enforceBlockedSlot: boolean;
+    sendPaymentLink: boolean;
+  }): Promise<Booking> {
+    if (Number.isNaN(params.bookingTime.getTime())) {
+      throw new BadRequestException('Invalid bookingTime');
+    }
+
+    if (
+      params.enforce48Hours &&
+      params.bookingTime.getTime() - Date.now() < 48 * 60 * 60 * 1000 - 60000
+    ) {
+      throw new BadRequestException(
+        'Booking must be at least 48 hours in advance',
+      );
+    }
+
+    if (params.enforceBlockedSlot) {
+      await this.assertBookingDateNotBlocked(params.bookingTime);
+    }
+
+    const vehicle = await this.vehicleRepo.findOne({
+      where: { vehicleId: params.vehicleId, ownerId: params.targetUserId },
+    });
+    if (!vehicle) {
+      throw new BadRequestException(
+        'The vehicle for this booking was not found for this customer',
+      );
+    }
+
+    let addonsSnapshot: { addonId: string; name: string; price: string }[] = [];
+    if (params.addonIds.length > 0 && this.addonRepo) {
+      const activeAddons = await this.addonRepo.find({
+        where: { addonId: In(params.addonIds), isActive: true },
+      });
+      addonsSnapshot = activeAddons.map((a) => ({
+        addonId: a.addonId,
+        name: a.name,
+        price: a.price,
+      }));
+    } else if (params.fallbackAddons.length > 0 && params.addonIds.length > 0) {
+      addonsSnapshot = params.fallbackAddons;
+    }
+
+    const addonsTotal = addonsSnapshot.reduce(
       (sum, a) => sum + parseFloat(a.price),
       0,
     );
@@ -967,12 +1214,12 @@ export class BookingsService {
     );
     let basePrice = servicePriceOnly + addonsTotal;
 
-    // Add the dynamic booking & protection fee
     const dynamicFee = await this.getBookingFee();
     basePrice += dynamicFee;
 
-    // --- Promotion discount logic ---
-    const promo = await this.promotionsService.findBestActivePromotion(userId);
+    const promo = await this.promotionsService.findBestActivePromotion(
+      params.targetUserId,
+    );
     let discountAmount = 0;
     let isFreeBooking = false;
     const originalPrice = basePrice;
@@ -980,7 +1227,7 @@ export class BookingsService {
     if (promo) {
       const result = await this.promotionsService.calculateDiscount(
         promo,
-        userId,
+        params.targetUserId,
         basePrice,
         servicePriceOnly,
       );
@@ -989,24 +1236,29 @@ export class BookingsService {
     }
 
     const finalPrice = Math.max(0, basePrice - discountAmount);
-
     const bookingReference =
       'BKG-' + crypto.randomBytes(4).toString('hex').toUpperCase();
 
     const booking = this.bookingRepo.create({
-      userId,
+      userId: params.targetUserId,
       bookingReference,
-      vehicleId: previous.vehicleId,
-      serviceType: previous.serviceType,
-      bookingTime: when,
-      serviceAddress: previous.serviceAddress,
-      servicePhone: previous.servicePhone,
-      latitude: previous.latitude,
-      longitude: previous.longitude,
+      vehicleId: params.vehicleId,
+      serviceType: params.serviceType,
+      bookingTime: params.bookingTime,
+      serviceAddress: params.serviceAddress,
+      servicePhone: params.servicePhone,
+      latitude: params.latitude?.toString() ?? null,
+      longitude: params.longitude?.toString() ?? null,
+      addressLine1: params.addressLine1,
+      addressLine2: params.addressLine2,
+      addressLine3: params.addressLine3,
+      postTown: params.postTown,
+      postcode: params.postcode,
+      uprn: params.uprn,
       price: finalPrice.toFixed(2),
-      addons: previous.addons ?? [],
-      agreedSafeSpace: previous.agreedSafeSpace,
-      agreedDetailsCorrect: previous.agreedDetailsCorrect,
+      addons: addonsSnapshot,
+      agreedSafeSpace: params.agreedSafeSpace,
+      agreedDetailsCorrect: params.agreedDetailsCorrect,
       status: BookingStatus.BOOKED,
       promotionId: promo?.promotionId ?? null,
       originalPrice: promo ? originalPrice.toFixed(2) : null,
@@ -1016,11 +1268,10 @@ export class BookingsService {
 
     const saved = await this.bookingRepo.save(booking);
 
-    // Record promotion redemption
     if (promo) {
       await this.promotionsService.recordRedemption(
         promo.promotionId,
-        userId,
+        params.targetUserId,
         saved.bookingId,
         discountAmount,
         isFreeBooking,
@@ -1028,6 +1279,12 @@ export class BookingsService {
     }
 
     const full = await this.findByIdWithRelations(saved.bookingId);
+    if (params.sendPaymentLink) {
+      this.events.emit(
+        BookingPaymentLinkEvent.EVENT_NAME,
+        new BookingPaymentLinkEvent(full),
+      );
+    }
     return full;
   }
 
@@ -1057,6 +1314,153 @@ export class BookingsService {
     return full;
   }
 
+  async findAllByVendor(
+    vendorId: string,
+    status?: BookingStatus,
+  ): Promise<Booking[]> {
+    return this.bookingRepo.find({
+      where: status ? { vendorId, status } : { vendorId },
+      relations: ['vehicle', 'customer', 'payment', 'vendor'],
+      order: { bookingTime: 'DESC' },
+    });
+  }
+
+  async verifyVendorBooking(
+    bookingId: string,
+    vendorUserId: string,
+  ): Promise<Booking> {
+    const booking = await this.findByIdWithRelations(bookingId);
+    if (booking.vendorId !== vendorUserId) {
+      throw new ForbiddenException('This booking is not assigned to you');
+    }
+    return booking;
+  }
+
+  async vendorAcceptBooking(
+    bookingId: string,
+    vendorUserId: string,
+  ): Promise<Booking> {
+    const booking = await this.verifyVendorBooking(bookingId, vendorUserId);
+    if (
+      booking.status !== BookingStatus.ASSIGNED &&
+      booking.status !== BookingStatus.BOOKED
+    ) {
+      throw new BadRequestException(
+        `Cannot accept booking from status "${booking.status}"`,
+      );
+    }
+    const previousStatus = booking.status;
+    booking.status = BookingStatus.ACCEPTED;
+    await this.bookingRepo.save(booking);
+
+    const full = await this.findByIdWithRelations(bookingId);
+    this.events.emit(
+      BookingStatusChangedEvent.EVENT_NAME,
+      new BookingStatusChangedEvent(full, previousStatus),
+    );
+    return full;
+  }
+
+  async vendorDeclineBooking(
+    bookingId: string,
+    vendorUserId: string,
+  ): Promise<Booking> {
+    const booking = await this.verifyVendorBooking(bookingId, vendorUserId);
+    if (
+      booking.status !== BookingStatus.ASSIGNED &&
+      booking.status !== BookingStatus.ACCEPTED
+    ) {
+      throw new BadRequestException(
+        `Cannot decline booking from status "${booking.status}"`,
+      );
+    }
+    const previousStatus = booking.status;
+    booking.vendorId = null;
+    booking.status = BookingStatus.BOOKED;
+    await this.bookingRepo.save(booking);
+
+    const full = await this.findByIdWithRelations(bookingId);
+    this.events.emit(
+      BookingStatusChangedEvent.EVENT_NAME,
+      new BookingStatusChangedEvent(full, previousStatus),
+    );
+    return full;
+  }
+
+  async vendorStartBooking(
+    bookingId: string,
+    vendorUserId: string,
+  ): Promise<Booking> {
+    const booking = await this.verifyVendorBooking(bookingId, vendorUserId);
+    if (booking.status !== BookingStatus.ACCEPTED) {
+      throw new BadRequestException(
+        `Cannot start booking from status "${booking.status}"`,
+      );
+    }
+    const previousStatus = booking.status;
+    booking.status = BookingStatus.IN_PROGRESS;
+    await this.bookingRepo.save(booking);
+
+    const full = await this.findByIdWithRelations(bookingId);
+    this.events.emit(
+      BookingStatusChangedEvent.EVENT_NAME,
+      new BookingStatusChangedEvent(full, previousStatus),
+    );
+    return full;
+  }
+
+  async vendorConfirmCompletion(
+    bookingId: string,
+    vendorUserId: string,
+    notes?: string,
+  ): Promise<Booking> {
+    const booking = await this.verifyVendorBooking(bookingId, vendorUserId);
+    if (booking.status === BookingStatus.CANCELLED) {
+      throw new BadRequestException('Cannot complete a cancelled booking');
+    }
+    if (
+      booking.status === BookingStatus.COMPLETED &&
+      booking.vendorConfirmedAt
+    ) {
+      throw new BadRequestException(
+        'Booking completion has already been confirmed',
+      );
+    }
+    if (
+      booking.status !== BookingStatus.ASSIGNED &&
+      booking.status !== BookingStatus.ACCEPTED &&
+      booking.status !== BookingStatus.IN_PROGRESS
+    ) {
+      throw new BadRequestException(
+        `Cannot confirm completion from status "${booking.status}"`,
+      );
+    }
+
+    const previousStatus = booking.status;
+    booking.status = BookingStatus.COMPLETED;
+    booking.vendorConfirmedAt = new Date();
+    booking.vendorConfirmedBy = vendorUserId;
+    booking.vendorCompletionNotes = notes?.trim() || null;
+    await this.bookingRepo.save(booking);
+
+    if (this.vouchersService && this.dataSource && booking.creditsUsed > 0) {
+      await this.dataSource.transaction(async (manager) => {
+        await this.vouchersService!.markCreditUsed(manager, booking);
+      });
+    }
+
+    this.logger.log(
+      `Booking ${bookingId} completion confirmed by vendor ${vendorUserId}`,
+    );
+
+    const full = await this.findByIdWithRelations(bookingId);
+    this.events.emit(
+      BookingStatusChangedEvent.EVENT_NAME,
+      new BookingStatusChangedEvent(full, previousStatus),
+    );
+    return full;
+  }
+
   async acceptBooking(bookingId: string, userId: string): Promise<Booking> {
     return await this.updateStatus(bookingId, userId, BookingStatus.ACCEPTED);
   }
@@ -1079,6 +1483,15 @@ export class BookingsService {
   ): Promise<Booking> {
     const booking = await this.bookingRepo.findOne({ where: { bookingId } });
     if (!booking) throw new NotFoundException('Booking not found');
+
+    if (
+      newStatus === BookingStatus.COMPLETED &&
+      (!booking.vendorId || !booking.vendorConfirmedAt)
+    ) {
+      throw new BadRequestException(
+        'Booking cannot be marked complete until the assigned vendor confirms completion.',
+      );
+    }
 
     const previousStatus = booking.status;
     booking.status = newStatus;
@@ -1148,9 +1561,15 @@ export class BookingsService {
       postTown: booking.postTown ?? undefined,
       postcode: booking.postcode ?? undefined,
       uprn: booking.uprn ?? undefined,
+      vendorId: booking.vendorId ?? null,
       vendorName: vend
         ? `${vend.firstName} ${vend.lastName}`.trim() || vend.displayName
         : undefined,
+      vendorConfirmedAt: booking.vendorConfirmedAt
+        ? booking.vendorConfirmedAt.toISOString()
+        : null,
+      vendorConfirmedBy: booking.vendorConfirmedBy ?? null,
+      vendorCompletionNotes: booking.vendorCompletionNotes ?? null,
       customerName: cust
         ? `${cust.firstName} ${cust.lastName}`.trim() || cust.displayName
         : undefined,
@@ -1244,11 +1663,12 @@ export class BookingsService {
           'Booking must be at least 48 hours in advance',
         );
       }
-      // Only check when moving to a different day, so customers can still edit
-      // other details of a booking whose day was blocked after it was placed.
+      // Only check when moving to a different day or time slot, so customers can still edit
+      // other details of a booking whose day/slot was blocked after it was placed.
       if (
         toBusinessDateKey(newBookingTime) !==
-        toBusinessDateKey(booking.bookingTime)
+          toBusinessDateKey(booking.bookingTime) ||
+        toBusinessHour(newBookingTime) !== toBusinessHour(booking.bookingTime)
       ) {
         await this.assertBookingDateNotBlocked(newBookingTime);
       }

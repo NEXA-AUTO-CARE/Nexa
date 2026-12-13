@@ -1,10 +1,11 @@
 import { BookingStatus, type BookingResponse } from "@nexa/shared";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Car, ChevronRight, Gift } from "lucide-react";
+import { Car, ChevronRight, Gift, RotateCcw } from "lucide-react";
 import { useBookings } from "../hooks/useBookings";
 import { trackPurchaseCompleted } from "../lib/analytics";
+import { CustomerRebookModal } from "../components/booking/CustomerRebookModal";
 const statusMeta: Record<BookingStatus, { label: string; color: string }> = {
   [BookingStatus.BOOKED]: { label: "Booked", color: "text-warning" },
   [BookingStatus.ASSIGNED]: { label: "Assigned", color: "text-info" },
@@ -24,6 +25,7 @@ const BookingsPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { bookings, isLoading } = useBookings();
+  const [rebookTarget, setRebookTarget] = useState<BookingResponse | null>(null);
 
   useEffect(() => {
     const paymentIntentId = searchParams.get("payment_intent");
@@ -124,6 +126,24 @@ const BookingsPage = () => {
                     </button>
                   </div>
                 )}
+
+                {/* Self-service Rebook button for completed or cancelled bookings */}
+                {(b.status === BookingStatus.COMPLETED || b.status === BookingStatus.CANCELLED) && (
+                  <div className="pt-2 border-t border-border/50 flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">Want another wash for this vehicle?</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRebookTarget(b);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/15 border border-primary/30 text-primary text-xs font-semibold hover:bg-primary/25 transition-colors"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Book Again
+                    </button>
+                  </div>
+                )}
               </motion.div>
             );
           })
@@ -140,6 +160,13 @@ const BookingsPage = () => {
           Give a Gift Booking
         </button>
       </div>
+
+      {rebookTarget && (
+        <CustomerRebookModal
+          booking={rebookTarget}
+          onClose={() => setRebookTarget(null)}
+        />
+      )}
     </div>
   );
 };

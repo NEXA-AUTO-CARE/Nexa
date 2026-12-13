@@ -10,9 +10,11 @@ import {
   Clock,
   ArrowLeft,
   MapPin,
-  AlertCircle
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react'
 import { motion } from 'framer-motion'
+import AdminRebookModal from '../../components/admin/AdminRebookModal'
 
 interface AdminUser {
   userId: string
@@ -35,6 +37,8 @@ interface Booking {
   serviceType: string
   bookingTime: string
   serviceAddress: string
+  servicePhone?: string
+  addons?: { addonId: string; name: string; price: string }[]
   price: string
   status: string
   paymentStatus: string
@@ -64,6 +68,7 @@ export default function AdminUserDetailsPage() {
   const [bookings, setBookings] = useState<Booking[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [rebookSource, setRebookSource] = useState<Booking | null>(null)
 
   const loadData = async () => {
     if (!id) return
@@ -282,8 +287,21 @@ export default function AdminUserDetailsPage() {
                         <div className="text-nexa-text font-medium truncate">
                           {booking.vehicleSummary || 'Vehicle Booking'}
                         </div>
-                        <div className="text-nexa-text-secondary capitalize text-xs">
-                          {booking.serviceType.replace('_', ' ')}
+                        <div className="flex items-center sm:justify-end gap-2">
+                          <span className="text-nexa-text-secondary capitalize text-xs">
+                            {booking.serviceType.replace('_', ' ')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setRebookSource(booking)
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-nexa-mint/30 bg-nexa-mint/10 hover:bg-nexa-mint/20 text-nexa-mint text-[11px] font-semibold"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Rebook
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -294,6 +312,17 @@ export default function AdminUserDetailsPage() {
           </div>
         </div>
       </div>
+
+      {rebookSource && (
+        <AdminRebookModal
+          sourceBooking={rebookSource}
+          customerName={user.displayName}
+          onClose={() => setRebookSource(null)}
+          onSuccess={() => {
+            loadData()
+          }}
+        />
+      )}
     </div>
   )
 }

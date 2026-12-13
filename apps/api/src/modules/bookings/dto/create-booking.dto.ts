@@ -229,6 +229,106 @@ export class RebookDto {
   @IsOptional()
   @IsDateString()
   bookingTime?: string;
+
+  @ApiPropertyOptional({ example: ['a1b2c3d4-...'] })
+  @IsArray()
+  @IsUUID('all', { each: true })
+  @IsOptional()
+  addonIds?: string[];
+
+  @ApiPropertyOptional({ example: '123 King Street, Aberdeen' })
+  @IsOptional()
+  @IsString()
+  serviceAddress?: string;
+
+  @ApiPropertyOptional({ example: '+447700900077' })
+  @IsOptional()
+  @IsString()
+  @Matches(FLEXIBLE_PHONE_REGEX, {
+    message: 'Please provide a valid service phone number',
+  })
+  servicePhone?: string;
+}
+
+export class AdminRebookDto {
+  @ApiProperty({ example: '2026-12-20T10:00:00.000Z' })
+  @IsDateString()
+  @IsNotEmpty()
+  bookingTime: string;
+
+  @ApiPropertyOptional({ example: 'a1b2c3d4-...' })
+  @IsOptional()
+  @IsUUID()
+  vehicleId?: string;
+
+  @ApiPropertyOptional({ example: ['a1b2c3d4-...'] })
+  @IsArray()
+  @IsUUID('all', { each: true })
+  @IsOptional()
+  addonIds?: string[];
+
+  @ApiPropertyOptional({ example: '123 King Street, Aberdeen' })
+  @IsOptional()
+  @IsString()
+  serviceAddress?: string;
+
+  @ApiPropertyOptional({ example: '+447700900077' })
+  @IsOptional()
+  @IsString()
+  @Matches(FLEXIBLE_PHONE_REGEX, {
+    message: 'Please provide a valid service phone number',
+  })
+  servicePhone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  addressLine1?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  addressLine2?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  addressLine3?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  postTown?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  postcode?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  uprn?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  latitude?: number | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  longitude?: number | null;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  sendPaymentLink?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  bypassBlockedCheck?: boolean;
 }
 
 export class AssignVendorDto {
