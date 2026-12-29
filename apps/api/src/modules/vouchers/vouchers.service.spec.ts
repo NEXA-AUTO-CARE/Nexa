@@ -589,4 +589,44 @@ describe('VouchersService', () => {
       ).rejects.toThrow(BadRequestException);
     });
   });
+
+  describe('QR code CSV and PDF batch exports', () => {
+    it('generates CSV and PDF containing https://nexaautocare.com/redeem?code=... and never .co.uk', async () => {
+      batchRepo.findOne.mockResolvedValue({
+        batchId: 'batch-1',
+        batchCode: 'NEXA-LPG-01',
+        sizeTier: 'small_car',
+        partner: { name: 'Lexus Parks Group' },
+      });
+      voucherRepo.find.mockResolvedValue([
+        {
+          voucherId: 'v-1',
+          code: 'DYY4-8ZCD',
+          sizeTier: 'small_car',
+          creditsTotal: 6,
+          status: VoucherStatus.ISSUED,
+        },
+      ]);
+
+      const csvResult = await service.generateBatchCsv(
+        'batch-1',
+        'https://nexaautocare.com/',
+      );
+      expect(csvResult.csv).toContain(
+        'https://nexaautocare.com/redeem?code=DYY4-8ZCD',
+      );
+      expect(csvResult.csv).not.toContain('nexaautocare.co.uk');
+
+      const pdfResult = await service.generateBatchPdfBuffer(
+        'batch-1',
+        'https://nexaautocare.com/',
+      );
+      expect(pdfResult.filename).toBe('NEXA-LPG-01-qr-vouchers.pdf');
+      expect(pdfResult.buffer.subarray(0, 4).toString('utf8')).toBe('%PDF');
+      // Verify the uncompressed PDF text/streams do not reference the wrong .co.uk domain
+      expect(pdfResult.buffer.toString('latin1')).not.toContain(
+        'nexaautocare.co.uk',
+      );
+    });
+  });
 });
