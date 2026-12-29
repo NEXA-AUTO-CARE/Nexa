@@ -4,6 +4,7 @@ export interface AppConfig {
   nodeEnv: EnvSchema['NODE_ENV'];
   port: number;
   webOrigin: string;
+  frontendUrl: string;
   databaseUrl: string;
   jwt: {
     accessSecret: string;
@@ -56,13 +57,30 @@ export interface AppConfig {
   idealPostcodesApiKey?: string;
 }
 
+export function pickHttpUrl(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const candidate = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .find(
+      (origin) => origin.startsWith('http://') || origin.startsWith('https://'),
+    );
+  return candidate ? candidate.replace(/\/$/, '') : undefined;
+}
+
 export default (): { app: AppConfig } => {
   const env = process.env as unknown as EnvSchema;
+  const frontendUrl =
+    pickHttpUrl(env.FRONTEND_URL) ||
+    pickHttpUrl(env.WEB_ORIGIN) ||
+    'https://nexaautocare.com';
+
   return {
     app: {
       nodeEnv: env.NODE_ENV,
       port: Number(env.PORT) || 3000,
       webOrigin: env.WEB_ORIGIN,
+      frontendUrl,
       databaseUrl: env.DATABASE_URL!,
       jwt: {
         accessSecret: env.JWT_ACCESS_SECRET,

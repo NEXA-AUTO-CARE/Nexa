@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { pickHttpUrl } from '../../config/configuration';
 import type {
   CreditLedgerEntryResponse,
   PartnerResponse,
@@ -49,11 +50,20 @@ export class AdminVouchersController {
   ) {}
 
   private getFrontendUrl(): string {
-    return (
-      this.config.get<string>('FRONTEND_URL') ||
-      process.env.FRONTEND_URL ||
-      'https://nexaautocare.co.uk'
-    );
+    const candidates = [
+      this.config.get<string>('app.frontendUrl'),
+      this.config.get<string>('FRONTEND_URL'),
+      process.env.FRONTEND_URL,
+      this.config.get<string>('app.webOrigin'),
+      process.env.WEB_ORIGIN,
+    ];
+
+    for (const raw of candidates) {
+      const resolved = pickHttpUrl(raw);
+      if (resolved) return resolved;
+    }
+
+    return 'https://nexaautocare.com';
   }
 
   /* ---- Partners ---- */

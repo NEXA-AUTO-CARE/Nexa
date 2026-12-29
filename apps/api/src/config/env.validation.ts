@@ -150,6 +150,10 @@ export class EnvSchema {
   @IsString()
   WEB_ORIGIN: string = 'http://localhost:5173';
 
+  @IsString()
+  @IsOptional()
+  FRONTEND_URL?: string;
+
   @IsBoolean()
   OTP_DEV_LOG: boolean = true;
 
